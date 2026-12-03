@@ -30,15 +30,15 @@ class JourneyWidget : AppWidgetProvider() {
             if (ids.isEmpty()) return
             val dao = AcademicDatabase.get(context).academicDao()
             val selected = context.getSharedPreferences("journey_preferences", 0).getLong("pinned_program", 0)
-            val programs = dao.getPrograms()
+            val programs = dao.getPrograms().filter { !it.isArchived }
             val program = programs.firstOrNull { it.id == selected } ?: programs.firstOrNull()
-            val courses = dao.getCourses()
+            val courses = dao.getCourses().filter { c -> programs.any { it.id == c.programId } }
             val pc = courses.filter { it.programId == program?.id }
-            val event = dao.getEvents().firstOrNull { it.kind == "EXAM" && it.startsAt > System.currentTimeMillis() }
+            val event = dao.getEvents().firstOrNull { it.kind == "EXAM" && it.startsAt > System.currentTimeMillis() && courses.any { c -> c.id == it.courseId } }
             val views = RemoteViews(context.packageName, R.layout.journey_widget)
             views.setTextViewText(R.id.widget_program, program?.name ?: "مسيرتي الأكاديمية")
             val passed = program?.let { p -> pc.count { GradeCalculator.calculate(it, p).isPassed == true } } ?: 0
-            val average = program?.let { GradeCalculator.average(pc, it) }
+            val average = program?.let { GradeCalculator.overallAverage(pc, it) }
             views.setTextViewText(R.id.widget_progress, "$passed / ${pc.size} ناجح • المعدل ${GradeExplanation.number(average)}")
             views.setProgressBar(R.id.widget_bar, maxOf(pc.size, 1), passed, false)
             views.setTextViewText(R.id.widget_exam, event?.let {

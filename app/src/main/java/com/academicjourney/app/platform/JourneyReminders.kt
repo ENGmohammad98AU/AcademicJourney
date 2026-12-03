@@ -40,8 +40,11 @@ object JourneyReminders {
         context.getSystemService(AlarmManager::class.java)
             .setAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, time, pending(context, event.id))
     }
-    fun reschedule(context: Context, events: List<AcademicEventEntity>) {
-        events.forEach { schedule(context, it) }
+    suspend fun reschedule(context: Context, events: List<AcademicEventEntity>) {
+        val d = AcademicDatabase.get(context).academicDao()
+        val active = d.getPrograms().filter { !it.isArchived }.map { it.id }.toSet()
+        val courseIds = d.getCourses().filter { it.programId in active }.map { it.id }.toSet()
+        events.forEach { if (it.courseId in courseIds) schedule(context, it) else cancel(context, it.id) }
     }
 
     @SuppressLint("MissingPermission") // allowed() checks the runtime permission immediately before notifying.
@@ -56,6 +59,7 @@ object JourneyReminders {
             return
         }
         val course = dao.getCourse(event.courseId) ?: return
+        if (dao.getPrograms().firstOrNull { it.id == course.programId }?.isArchived != false) return
         val manager = context.getSystemService(NotificationManager::class.java)
         if (Build.VERSION.SDK_INT >= 26) manager.createNotificationChannel(
             NotificationChannel(CHANNEL, "مواعيد الامتحانات والوظائف", NotificationManager.IMPORTANCE_DEFAULT)
