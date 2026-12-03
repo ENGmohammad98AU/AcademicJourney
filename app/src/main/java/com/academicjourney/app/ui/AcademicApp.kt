@@ -70,6 +70,8 @@ import com.academicjourney.app.data.ProgramEntity
 import com.academicjourney.app.data.UniversityEntity
 import com.academicjourney.app.domain.AcademicCelebration
 import com.academicjourney.app.domain.AcademicCelebrationDetector
+import com.academicjourney.app.domain.MastersAverage
+import com.academicjourney.app.data.FinancialTechnologyCurriculum
 import com.academicjourney.app.domain.GradeCalculator
 import com.academicjourney.app.domain.CourseSearch
 import com.academicjourney.app.domain.HighSchoolCalculator
@@ -82,6 +84,7 @@ import java.util.Date
 import java.util.Locale
 
 private sealed interface Screen : java.io.Serializable {
+    data class Tool(val mode: String, val programId: Long = 0) : Screen
     data object Current : Screen
     data object More : Screen
     data object History : Screen
@@ -108,6 +111,10 @@ fun AcademicApp(vm: AcademicViewModel, openCourse: Long = 0, openProgram: Long =
     val events by vm.events.collectAsState()
     val history by vm.history.collectAsState()
     val archives by vm.archives.collectAsState()
+    val programStates by vm.programStudies.collectAsState()
+    val pendingCelebration by vm.pendingCelebration.collectAsState()
+    val batchPreview by vm.batchPreview.collectAsState()
+    val batchBusy by vm.batchBusy.collectAsState()
     val pinned by vm.pinnedProgram.collectAsState()
     val lastCourse by vm.lastCourse.collectAsState()
     val lastBackup by vm.lastBackup.collectAsState()
@@ -141,7 +148,7 @@ fun AcademicApp(vm: AcademicViewModel, openCourse: Long = 0, openProgram: Long =
                     universityName = universities.firstOrNull { it.id == program.universityId }?.name.orEmpty(),
                     program = program,
                     courses = courses.filter { it.programId == program.id }.map { if (it.id == before.id) before else it },
-                    originalCourse = before, updatedCourse = after)
+                    originalCourse = before, updatedCourse = after, durationConfirmed = programStates.firstOrNull { it.programId == program.id }?.durationConfirmed ?: false)
                 if (event != null) celebration = event
             }
         }
@@ -159,6 +166,7 @@ fun AcademicApp(vm: AcademicViewModel, openCourse: Long = 0, openProgram: Long =
     val importBackup = { restoreBackupLauncher.launch(arrayOf("application/pdf", "application/json", "text/plain", "application/octet-stream")) }
 
     LaunchedEffect(Unit) { vm.ensureSeeded() }
+    LaunchedEffect(pendingCelebration) { pendingCelebration?.let { celebration = it; vm.pendingCelebration.value = null } }
     LaunchedEffect(launchToken) {
         if (openCourse > 0) selectCourse(openCourse)
         else if (openProgram > 0) selectProgram(openProgram)
@@ -173,6 +181,7 @@ fun AcademicApp(vm: AcademicViewModel, openCourse: Long = 0, openProgram: Long =
             Screen.Home, Screen.Current, Screen.More, Screen.Statistics, Screen.Universities, Screen.HighSchool -> Screen.Home
             Screen.History, Screen.Archives -> Screen.More
             is Screen.Dates -> eventBack
+            is Screen.Tool -> if (s.programId > 0) Screen.Program(s.programId) else Screen.More
             is Screen.HighSchoolBranch -> Screen.HighSchool
             is Screen.University -> Screen.Home
             is Screen.Program -> programs.firstOrNull { it.id == s.id }?.let { Screen.University(it.universityId) } ?: Screen.Home
@@ -191,11 +200,19 @@ fun AcademicApp(vm: AcademicViewModel, openCourse: Long = 0, openProgram: Long =
                     when (val s = screen) {
                         Screen.Home -> JourneyDashboard(universities, programs, courses, events, pinned, lastCourse,
                             { screen = Screen.University(it) }, selectProgram, selectCourse,
-                            { eventBack = Screen.Home; screen = Screen.Dates() }, { screen = Screen.HighSchool })
+                            { eventBack = Screen.Home; screen = Screen.Dates() }, { screen = Screen.HighSchool }, programStates)
                         Screen.Current -> CurrentSemesterScreen(programs, universities, courses, vm, save, schedule)
                         Screen.More -> JourneyMoreScreen(vm, programs, universities, pinned, lastBackup, backupMessage,
                             exportBackup, importBackup, { eventBack = Screen.More; screen = Screen.Dates() },
-                            { screen = Screen.History }, { screen = Screen.Archives }, { screen = Screen.HighSchool })
+                            { screen = Screen.History }, { screen = Screen.Archives }, { screen = Screen.HighSchool }, { screen = Screen.Tool(it) })
+                        is Screen.Tool -> when (s.mode) {
+                            "study" -> StudyPlanScreen(vm, ::back)
+                            "secure" -> SecureBackupScreen(vm, ::back)
+                            "curriculum" -> CurriculumScreen(vm, ::back)
+                            "removed" -> RemovedProgramsScreen(vm, ::back)
+                            "mba" -> MbaSettingsScreen(s.programId, vm, ::back)
+                            else -> SmartToolsScreen(s.mode, s.programId, vm, ::back)
+                        }
                         Screen.History -> HistoryScreen(history, courses, highSchoolGrades, vm, ::back)
                         Screen.Archives -> ArchiveScreen(archives, ::back)
                         is Screen.Dates -> EventsScreen(events, courses, programs, vm, s.courseId, ::back)
@@ -211,7 +228,8 @@ fun AcademicApp(vm: AcademicViewModel, openCourse: Long = 0, openProgram: Long =
                             programs.filter { it.universityId == s.id }, courses, ::back, selectProgram)
                         is Screen.Program -> ProgramScreen(programs.firstOrNull { it.id == s.id },
                             programs.firstOrNull { it.id == s.id }?.let { p -> universities.firstOrNull { it.id == p.universityId }?.name }.orEmpty(),
-                            courses.filter { it.programId == s.id }, ::back, { screen = Screen.Year(s.id, it) }, selectCourse)
+                            courses.filter { it.programId == s.id }, ::back, { screen = Screen.Year(s.id, it) }, selectCourse,
+                            programStates.firstOrNull { it.programId == s.id }?.durationConfirmed ?: false, { screen = Screen.Tool(it, s.id) })
                         is Screen.Year -> ExpandableYearScreen(programs.firstOrNull { it.id == s.programId }, s.year,
                             courses.filter { it.programId == s.programId && it.academicYear == s.year }, vm, ::back, save, schedule)
                         is Screen.Semester -> ExpandableYearScreen(programs.firstOrNull { it.id == s.programId }, s.year,
@@ -229,6 +247,7 @@ fun AcademicApp(vm: AcademicViewModel, openCourse: Long = 0, openProgram: Long =
                 }
                 if (!showIntro) SnackbarHost(snackbar, Modifier.align(Alignment.BottomCenter).padding(start = 16.dp, end = 16.dp, bottom = 96.dp))
                 preview?.let { RestorePreviewDialog(it, busy, vm::confirmRestore, vm::cancelRestore) }
+                batchPreview?.let { BatchPreviewDialog(it, batchBusy, { vm.applyBatch() }, { vm.batchPreview.value = null }) }
                 celebration?.let { AcademicCelebrationDialog(it) { celebration = null } }
             }
         }
@@ -1249,7 +1268,7 @@ private fun UniversityScreen(
                     courseCount = pc.size,
                     gradedCount = graded.size,
                     passedCount = passed,
-                    average = GradeCalculator.average(pc, p),
+                    average = GradeCalculator.overallAverage(pc, p),
                     onClick = { onProgram(p.id) }
                 )
             }
@@ -1321,15 +1340,17 @@ private fun ProgramScreen(
     courses: List<CourseEntity>,
     onBack: () -> Unit,
     onYear: (Int) -> Unit,
-    onCourse: (Long) -> Unit
+    onCourse: (Long) -> Unit,
+    durationConfirmed: Boolean,
+    onTool: (String) -> Unit
 ) {
     if (program == null) return
     val context = LocalContext.current
     val years = courses.map { it.academicYear }.distinct().sorted()
-    val overallAverage = GradeCalculator.average(courses, program)
+    val overallAverage = GradeCalculator.overallAverage(courses, program)
     val passed = courses.count { GradeCalculator.calculate(it, program).isPassed == true }
     val failed = courses.count { GradeCalculator.calculate(it, program).isPassed == false }
-    val standing = StudentStandingCalculator.calculate(universityName, program, courses)
+    val standing = StudentStandingCalculator.calculate(universityName, program, courses, durationConfirmed)
     var programFilter by remember(program.id) { mutableStateOf(CourseFilter.ALL) }
     var programSearch by remember(program.id) { mutableStateOf(TextFieldValue("")) }
     var reportMessage by rememberSaveable(program.id) { mutableStateOf<String?>(null) }
@@ -1343,7 +1364,7 @@ private fun ProgramScreen(
                 uri = it,
                 universityName = universityName,
                 program = program,
-                courses = courses
+                courses = courses, durationConfirmed = durationConfirmed
             ) { message -> reportMessage = message }
         }
     }
@@ -1427,7 +1448,7 @@ private fun ProgramScreen(
                                     context = context,
                                     universityName = universityName,
                                     program = program,
-                                    courses = courses
+                                    courses = courses, durationConfirmed = durationConfirmed
                                 ) { message -> reportMessage = message }
                             },
                             modifier = Modifier.fillMaxWidth()
@@ -1446,6 +1467,15 @@ private fun ProgramScreen(
                 }
             }
 
+            item(span = { GridItemSpan(maxLineSpan) }) { PearlCard {
+                JourneyHeading("أدوات برنامجي")
+                OutlinedButton({ onTool("simulator") }, Modifier.fillMaxWidth()) { Text("محاكاة المعدل المتوقع") }
+                OutlinedButton({ onTool("batch") }, Modifier.fillMaxWidth()) { Text("إدخال جماعي واستيراد Excel") }
+                OutlinedButton({ onTool("analysis") }, Modifier.fillMaxWidth()) { Text("تحليل أدائي عبر الفصول") }
+                if (program.name == FinancialTechnologyCurriculum.NAME) Button({ onTool("curriculum") }, Modifier.fillMaxWidth()) { Text("عرض استمارة البرنامج الأصلية") }
+                if (MastersAverage.isMba(program)) OutlinedButton({ onTool("mba") }, Modifier.fillMaxWidth()) { Text("وحدات MBA وشروط التخرج") }
+            } }
+            if (MastersAverage.applies(program)) item(span = { GridItemSpan(maxLineSpan) }) { MastersSummary(program, courses) }
             if (universityName.contains("الأندلس")) {
                 item(span = { GridItemSpan(maxLineSpan) }) {
                     AcademicNoticeCard(
@@ -2086,7 +2116,7 @@ private fun StatisticsScreen(
                     gradedCount = grades.size,
                     passedCount = passed,
                     failedCount = failed,
-                    average = GradeCalculator.average(pc, p),
+                    average = GradeCalculator.overallAverage(pc, p),
                     onClick = { onProgram(p.id) }
                 )
             }

@@ -38,7 +38,7 @@ fun journeyDate(millis: Long): String = DateFormat.getDateTimeInstance(DateForma
 @Composable
 fun JourneyMoreScreen(vm: AcademicViewModel, programs: List<ProgramEntity>, universities: List<UniversityEntity>,
     pinned: Long, lastBackup: Long, backupMessage: String?, onExport: () -> Unit, onImport: () -> Unit,
-    onDates: () -> Unit, onHistory: () -> Unit, onArchives: () -> Unit, onHighSchool: () -> Unit) {
+    onDates: () -> Unit, onHistory: () -> Unit, onArchives: () -> Unit, onHighSchool: () -> Unit, onTool: (String) -> Unit = {}) {
     val context = LocalContext.current
     var menu by remember { mutableStateOf(false) }
     JourneyPage("المزيد", selected = "more") { pad ->
@@ -70,6 +70,13 @@ fun JourneyMoreScreen(vm: AcademicViewModel, programs: List<ProgramEntity>, univ
                 OutlinedButton(onClick = onImport, Modifier.fillMaxWidth()) { Text("استيراد PDF أو JSON") }
                 if (backupMessage != null) Text(backupMessage, style = MaterialTheme.typography.bodySmall)
             } }
+            listOf(Triple("simulator", "محاكي المعدل", "جرّب الدرجات المتوقعة في مسودة مستقلة"),
+                Triple("batch", "الإدخال الجماعي وExcel", "معاينة التغييرات وحفظها معًا والتراجع عنها"),
+                Triple("study", "خطة دراستي", "توزيع وقتك وفق الامتحانات وصعوبة المواد"),
+                Triple("secure", "نسخ دوري مشفّر", "نسخ بكلمة مرور في مجلد تختاره"),
+                Triple("analysis", "تحليل أدائي", "مقارنة الفصول والمواد واللقطات السابقة"),
+                Triple("removed", "سجلات البرامج السابقة", "درجات البرامج التي أزيلت من القائمة النشطة")
+            ).forEach { (key, title, subtitle) -> item { PearlCard(onClick = { onTool(key) }) { JourneyHeading(title, subtitle) } } }
             item { PearlCard(onClick = onDates) { JourneyHeading("مواعيد الامتحانات والوظائف", "عرض المواعيد والتنبيهات وتعديلها") } }
             item { PearlCard(onClick = onHistory) { JourneyHeading("سجل تعديل الدرجات", "قبل التعديل وبعده، مع إمكانية التراجع") } }
             item { PearlCard(onClick = onArchives) { JourneyHeading("أرشيف الفصول", "لقطات ثابتة لنتائجك السابقة") } }
@@ -85,6 +92,7 @@ fun EventsScreen(events: List<AcademicEventEntity>, courses: List<CourseEntity>,
     var editor by remember { mutableStateOf<AcademicEventEntity?>(null) }
     var adding by rememberSaveable { mutableStateOf(false) }
     var past by rememberSaveable { mutableStateOf(false) }
+    var weekly by rememberSaveable { mutableStateOf(true) }
     var deletion by remember { mutableStateOf<AcademicEventEntity?>(null) }
     val selected = events.filter { (filterCourse == null || it.courseId == filterCourse) && (past || it.startsAt >= System.currentTimeMillis()) }
     JourneyPage(if (filterCourse == null) "مواعيدي" else courses.firstOrNull { it.id == filterCourse }?.name ?: "مواعيد المادة", onBack) { pad ->
@@ -92,6 +100,11 @@ fun EventsScreen(events: List<AcademicEventEntity>, courses: List<CourseEntity>,
             item { Button(onClick = { adding = true }, enabled = courses.isNotEmpty(), modifier = Modifier.fillMaxWidth()) {
                 Icon(Icons.Rounded.Add, null); Spacer(Modifier.width(8.dp)); Text("إضافة موعد امتحان أو تسليم")
             } }
+            item { Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                FilterChip(weekly, { weekly = true }, label = { Text("الأسبوع") }); FilterChip(!weekly, { weekly = false }, label = { Text("القائمة") })
+            } }
+            if (weekly) item { WeekCalendar(events.filter { filterCourse == null || it.courseId == filterCourse }, courses) { editor = it } }
+            if (!weekly) {
             item { FilterChip(past, { past = !past }, label = { Text("إظهار المواعيد السابقة") }) }
             if (selected.isEmpty()) item { PearlCard { Text("لا توجد مواعيد ${if (past) "مسجّلة" else "قادمة"}.") } }
             items(selected, key = { it.id }) { e ->
@@ -107,6 +120,7 @@ fun EventsScreen(events: List<AcademicEventEntity>, courses: List<CourseEntity>,
                 }
             }
         }
+    }
     }
     if (adding || editor != null) EventEditor(editor, filterCourse, courses, programs, vm) { adding = false; editor = null }
     deletion?.let { event ->
@@ -136,6 +150,7 @@ private fun EventEditor(event: AcademicEventEntity?, initialCourse: Long?, cours
     var kind by rememberSaveable { mutableStateOf(event?.kind ?: "EXAM") }
     var title by rememberSaveable { mutableStateOf(event?.title ?: "امتحان") }
     var place by rememberSaveable { mutableStateOf(event?.place.orEmpty()) }
+    var duration by rememberSaveable { mutableStateOf((event?.durationMinutes ?: 120).toString()) }
     var startsAt by rememberSaveable { mutableStateOf(event?.startsAt ?: Calendar.getInstance().apply { add(Calendar.DAY_OF_MONTH, 1); set(Calendar.HOUR_OF_DAY, 9); set(Calendar.MINUTE, 0); set(Calendar.SECOND, 0); set(Calendar.MILLISECOND, 0) }.timeInMillis) }
     var minutes by rememberSaveable { mutableStateOf(event?.reminderMinutes) }
     var choosing by rememberSaveable { mutableStateOf(false) }
@@ -184,6 +199,7 @@ private fun EventEditor(event: AcademicEventEntity?, initialCourse: Long?, cours
                         }, c.get(Calendar.HOUR_OF_DAY), c.get(Calendar.MINUTE), true).show()
                     }) { Text("اختيار الساعة") }
                 } }
+                item { OutlinedTextField(duration, { duration = it }, Modifier.fillMaxWidth(), label = { Text("المدة بالدقائق • 1 إلى 720") }, singleLine = true) }
                 item { OutlinedTextField(place, { place = it }, Modifier.fillMaxWidth(), label = { Text("المكان أو ملاحظة (اختياري)") }) }
                 item { Box {
                     OutlinedButton(onClick = { reminderMenu = true }, Modifier.fillMaxWidth()) { Text(reminderLabel(minutes)) }
@@ -201,10 +217,11 @@ private fun EventEditor(event: AcademicEventEntity?, initialCourse: Long?, cours
             when {
                 courses.none { it.id == courseId } -> error = "اختر المادة أولًا."
                 title.isBlank() -> error = "أدخل عنوان الموعد."
+                duration.toIntOrNull() !in 1..720 -> error = "أدخل مدة بين دقيقة و720 دقيقة."
                 title.length > 2000 || place.length > 2000 -> error = "النص أطول من الحد المسموح."
                 startsAt <= System.currentTimeMillis() -> error = "اختر موعدًا في المستقبل."
                 else -> {
-                    val value = AcademicEventEntity(event?.id ?: UUID.randomUUID().toString(), courseId, kind, title.trim(), place.trim(), startsAt, minutes)
+                    val value = AcademicEventEntity(event?.id ?: UUID.randomUUID().toString(), courseId, kind, title.trim(), place.trim(), startsAt, minutes, durationMinutes = duration.toInt())
                     if (minutes != null && !JourneyReminders.allowed(context)) {
                         if (Build.VERSION.SDK_INT >= 33) { pending = value; permission.launch(Manifest.permission.POST_NOTIFICATIONS) }
                         else { vm.saveEvent(value.copy(reminderMinutes = null)); Toast.makeText(context, "الإشعارات معطلة في إعدادات الهاتف؛ حُفظ الموعد دون تنبيه.", Toast.LENGTH_LONG).show(); onDismiss() }

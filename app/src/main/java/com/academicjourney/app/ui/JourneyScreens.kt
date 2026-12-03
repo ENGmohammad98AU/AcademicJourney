@@ -70,7 +70,7 @@ fun JourneyHeading(title: String, subtitle: String? = null) {
 @Composable
 fun JourneyDashboard(universities: List<UniversityEntity>, programs: List<ProgramEntity>, courses: List<CourseEntity>,
     events: List<AcademicEventEntity>, pinned: Long, lastCourse: Long, onUniversity: (Long) -> Unit,
-    onProgram: (Long) -> Unit, onCourse: (Long) -> Unit, onDates: () -> Unit, onHighSchool: () -> Unit) {
+    onProgram: (Long) -> Unit, onCourse: (Long) -> Unit, onDates: () -> Unit, onHighSchool: () -> Unit, programStates: List<ProgramStudyEntity> = emptyList()) {
     val program = programs.firstOrNull { it.id == pinned }
         ?: courses.firstOrNull { it.id == lastCourse }?.let { c -> programs.firstOrNull { it.id == c.programId } }
         ?: programs.firstOrNull { p -> courses.any { it.programId == p.id && it.isCurrentSemester } }
@@ -82,7 +82,7 @@ fun JourneyDashboard(universities: List<UniversityEntity>, programs: List<Progra
             item { JourneyHeading("خطوة جديدة في مسيرتك", "درجاتك ومواعيدك وتقدّمك، في مكان واحد") }
             if (program != null) item {
                 val pc = courses.filter { it.programId == program.id }
-                val standing = StudentStandingCalculator.calculate(universities.firstOrNull { it.id == program.universityId }?.name.orEmpty(), program, pc)
+                val standing = StudentStandingCalculator.calculate(universities.firstOrNull { it.id == program.universityId }?.name.orEmpty(), program, pc, programStates.firstOrNull { it.programId == program.id }?.durationConfirmed ?: false)
                 Surface(Modifier.fillMaxWidth().clickable { onProgram(program.id) },
                     color = MaterialTheme.colorScheme.primary, shape = RoundedCornerShape(28.dp)) {
                     Column(Modifier.padding(22.dp), verticalArrangement = Arrangement.spacedBy(14.dp)) {
@@ -91,7 +91,7 @@ fun JourneyDashboard(universities: List<UniversityEntity>, programs: List<Progra
                         Text(standing.title + " • ${standing.passedCourses} من ${pc.size} مقررًا")
                         LinearProgressIndicator(progress = { standing.passedCourses.toFloat() / maxOf(pc.size, 1) },
                             modifier = Modifier.fillMaxWidth().height(7.dp), color = Color(0xFFE2C991), trackColor = Color(0xFF487F84))
-                        Text("المعدل  ${GradeExplanation.number(GradeCalculator.average(pc, program))}", style = MaterialTheme.typography.headlineSmall,
+                        Text("المعدل  ${GradeExplanation.number(GradeCalculator.overallAverage(pc, program))}", style = MaterialTheme.typography.headlineSmall,
                             maxLines = 1, softWrap = false)
                     }
                 }

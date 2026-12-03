@@ -31,7 +31,7 @@ class AcademicViewModel(app: Application) : AndroidViewModel(app) {
     val programs = allPrograms.map { it.filter { p -> !p.isArchived } }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
     val courses = combine(allCourses, programs) { cs, ps -> cs.filter { c -> ps.any { it.id == c.programId } } }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
     val events = combine(allEvents, courses) { es, cs -> es.filter { e -> cs.any { it.id == e.courseId } } }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
-    val plans = dao.observeCoursePlans().stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
+    val plans = dao.observePlans().stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
     val studyLogs = dao.observeStudyLogs().stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
     val studySettings = dao.observeStudySettings().stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), null)
     val programStudies = dao.observeProgramStudies().stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
