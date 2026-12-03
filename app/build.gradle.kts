@@ -18,15 +18,20 @@ android {
         applicationId = "com.academicjourney.app"
         minSdk = 24
         targetSdk = 35
-        versionCode = 22
-        versionName = "1.5.2"
+        versionCode = 23
+        versionName = "1.6.0"
+        testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
     }
 
     buildFeatures {
         buildConfig = true
         compose = true
     }
-    testOptions { unitTests.isIncludeAndroidResources = true }
+    testOptions {
+        unitTests.isIncludeAndroidResources = true
+        // Native PdfDocument/PdfRenderer are exercised by PdfDeviceTests on Android.
+        unitTests.all { it.exclude("**/PdfImportTests*") }
+    }
 }
 
 kotlin {
@@ -50,6 +55,10 @@ dependencies {
     implementation("androidx.lifecycle:lifecycle-runtime-compose:2.9.0")
     implementation("androidx.navigation:navigation-compose:2.9.0")
 
+    implementation("androidx.work:work-runtime-ktx:2.10.1")
+    implementation("androidx.documentfile:documentfile:1.0.1")
+    androidTestImplementation("androidx.test:runner:1.6.2")
+    androidTestImplementation("androidx.test.ext:junit:1.2.1")
     implementation("androidx.room:room-runtime:2.7.1")
     implementation("androidx.room:room-ktx:2.7.1")
     implementation("com.tom-roush:pdfbox-android:2.0.27.0")
