@@ -31,6 +31,7 @@ object GradeExplanation {
             "حد النجاح: ${number(p.passingGrade)}. تدخل الدرجة النهائية في المعدل.")
     }
     fun average(courses: List<CourseEntity>, p: ProgramEntity): String {
+        if(MastersAverage.applies(p))return MastersAverage.calculate(courses,p).explanation
         val graded = courses.filter { GradeCalculator.calculate(it, p).finalGrade != null }
         val weighted = graded.isNotEmpty() && graded.all { (it.creditHours ?: 0) > 0 }
         return if (graded.isEmpty()) "لا توجد درجات مكتملة لحساب المعدل. النجاح دون علامة والدرجات الناقصة مستبعدة."

@@ -11,12 +11,18 @@ sealed interface AcademicCelebration {
 
 /** Detects only a new academic achievement caused by the grade being saved. */
 object AcademicCelebrationDetector {
+    fun detectTransition(universityName:String,program:ProgramEntity,before:List<CourseEntity>,after:List<CourseEntity>,durationConfirmed:Boolean=false):AcademicCelebration? {
+        val newly=after.filter{c->GradeCalculator.calculate(c,program).isPassed==true&&before.firstOrNull{it.id==c.id}?.let{GradeCalculator.calculate(it,program).isPassed}!=true};if(newly.isEmpty())return null
+        val a=StudentStandingCalculator.calculate(universityName,program,before,durationConfirmed);val z=StudentStandingCalculator.calculate(universityName,program,after,durationConfirmed)
+        return when{!a.isGraduated&&z.isGraduated->AcademicCelebration.Graduation(program.name);(z.currentYear?:0)>(a.currentYear?:0)->AcademicCelebration.YearPromotion(z.currentYear!!);else->AcademicCelebration.CourseSuccess(if(newly.size==1)newly.first().name else "${newly.size} مقررات")}
+    }
     fun detect(
         universityName: String,
         program: ProgramEntity,
         courses: List<CourseEntity>,
         originalCourse: CourseEntity,
-        updatedCourse: CourseEntity
+        updatedCourse: CourseEntity,
+        durationConfirmed:Boolean=false
     ): AcademicCelebration? {
         if (originalCourse.id != updatedCourse.id || originalCourse.programId != updatedCourse.programId) {
             return null
@@ -26,11 +32,11 @@ object AcademicCelebrationDetector {
         val isNowPassed = GradeCalculator.calculate(updatedCourse, program).isPassed == true
         if (wasPassed || !isNowPassed) return null
 
-        val before = StudentStandingCalculator.calculate(universityName, program, courses)
+        val before = StudentStandingCalculator.calculate(universityName, program, courses,durationConfirmed)
         val afterCourses = courses.map { course ->
             if (course.id == updatedCourse.id) updatedCourse else course
         }
-        val after = StudentStandingCalculator.calculate(universityName, program, afterCourses)
+        val after = StudentStandingCalculator.calculate(universityName, program, afterCourses,durationConfirmed)
 
         return when {
             !before.isGraduated && after.isGraduated ->

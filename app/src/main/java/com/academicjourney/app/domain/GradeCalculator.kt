@@ -169,6 +169,8 @@ object GradeCalculator {
             calculate(course, program).finalGrade?.let { grade -> course to grade }
         }
         if (graded.isEmpty()) return null
+        if(MastersAverage.isMcs(program))return graded.map{it.second}.average()
+        if(MastersAverage.isMba(program))return graded.sumOf{it.second*MastersAverage.units(it.first)}/graded.sumOf{MastersAverage.units(it.first)}
 
         val canWeight = graded.all { (course, _) -> (course.creditHours ?: 0) > 0 }
         if (!canWeight) return graded.map { it.second }.average()
@@ -177,6 +179,7 @@ object GradeCalculator {
         return graded.sumOf { (course, grade) -> grade * requireNotNull(course.creditHours) } / totalHours
     }
 
+    fun overallAverage(courses:List<CourseEntity>,program:ProgramEntity):Double?=if(MastersAverage.applies(program))MastersAverage.calculate(courses,program).value else average(courses,program)
     fun semesterAverage(courses: List<CourseEntity>, program: ProgramEntity): Double? =
         average(courses, program)
 
