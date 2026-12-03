@@ -21,7 +21,7 @@ import java.util.TimeZone
 object AcademicBackupManager {
     private const val FORMAT_ID = "com.academicjourney.app.backup"
     // Version 3 distinguishes intentional empty direct grades from legacy two-field grades.
-    private const val SCHEMA_VERSION = 3
+    private const val SCHEMA_VERSION = 4
     private const val MAX_BACKUP_CHARACTERS = 20_000_000
 
     data class RestorePlan(
@@ -37,7 +37,8 @@ object AcademicBackupManager {
         val events: List<AcademicEventEntity>,
         val history: List<GradeChangeEntity>,
         val archives: List<SemesterArchiveEntity>,
-        val sourceDescription: String = "نسخة احتياطية JSON"
+        val sourceDescription: String = "نسخة احتياطية JSON",
+        val planning:PlanningBackup.Data?=null
     )
 
     fun write(
@@ -49,9 +50,10 @@ object AcademicBackupManager {
         highSchoolGrades: List<HighSchoolGradeEntity>,
         events: List<AcademicEventEntity> = emptyList(),
         history: List<GradeChangeEntity> = emptyList(),
-        archives: List<SemesterArchiveEntity> = emptyList()
+        archives: List<SemesterArchiveEntity> = emptyList(),
+        planning:PlanningBackup.Data?=null
     ) {
-        val root = encode(universities, programs, courses, highSchoolGrades, events, history, archives)
+        val root = encode(universities, programs, courses, highSchoolGrades, events, history, archives,planning)
         context.contentResolver.openOutputStream(uri, "wt")?.use { stream ->
             stream.writer(Charsets.UTF_8).buffered().use { it.write(root.toString(2)) }
         } ?: error("تعذر فتح الملف المحدد للكتابة.")
@@ -64,7 +66,8 @@ object AcademicBackupManager {
         highSchoolGrades: List<HighSchoolGradeEntity>,
         events: List<AcademicEventEntity> = emptyList(),
         history: List<GradeChangeEntity> = emptyList(),
-        archives: List<SemesterArchiveEntity> = emptyList()
+        archives: List<SemesterArchiveEntity> = emptyList(),
+        planning:PlanningBackup.Data?=null
     ): JSONObject {
         val universitiesById = universities.associateBy { it.id }
         val programsById = programs.associateBy { it.id }
@@ -121,6 +124,7 @@ object AcademicBackupManager {
             put("courses", courseItems)
             put("highSchoolGrades", highSchoolItems)
             put("journey", JourneyBackup.encode(events, history, archives))
+            planning?.let{put("planning",PlanningBackup.encode(it))}
         }
 
     }
@@ -276,7 +280,8 @@ object AcademicBackupManager {
             originalHighSchool = currentHighSchoolGrades,
             events = extras.events,
             history = extras.history,
-            archives = extras.archives
+            archives = extras.archives,
+            planning=PlanningBackup.decode(root.optJSONObject("planning"),courseIds,programIds)
         )
     }
 

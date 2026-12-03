@@ -32,6 +32,7 @@ object AcademicImportFile {
         val root = runCatching { JSONObject(text) }.getOrElse {
             error("ملف JSON ناقص أو تالف. أعد تصديره أو اختر نسخة أخرى؛ لم تتغير بياناتك.")
         }
+        require(root.optString("formatId")!=EncryptedBackup.FORMAT){"هذه نسخة مشفرة. افتح المزيد ← النسخ المشفر الدوري ← استعادة نسخة مشفرة."}
         return Content(root, "نسخة احتياطية JSON")
     }
 

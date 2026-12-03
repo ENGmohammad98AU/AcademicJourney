@@ -15,7 +15,7 @@ object JourneyBackup {
                 put("id", e.id); put("courseId", e.courseId); put("kind", e.kind); put("title", e.title)
                 put("place", e.place); put("startsAt", e.startsAt)
                 put("reminderMinutes", e.reminderMinutes ?: JSONObject.NULL)
-                put("notifiedAt", e.notifiedAt ?: JSONObject.NULL)
+                put("notifiedAt", e.notifiedAt ?: JSONObject.NULL);put("durationMinutes",e.durationMinutes)
             }) } })
             put("history", JSONArray().apply { history.forEach { h -> put(JSONObject().apply {
                 put("id", h.id); put("targetKind", h.targetKind); put("targetId", h.targetId)
@@ -49,7 +49,7 @@ object JourneyBackup {
             require(kind in listOf("EXAM", "ASSIGNMENT"))
             val startsAt = o.getLong("startsAt").also { require(it in 1..32_503_680_000_000L) }
             AcademicEventEntity(id(o), courseId, kind, small(o, "title"), small(o, "place"), startsAt,
-                minutes, if (o.isNull("notifiedAt")) null else o.getLong("notifiedAt"))
+                minutes, if (o.isNull("notifiedAt")) null else o.getLong("notifiedAt"),o.optInt("durationMinutes",120).also{require(it in 1..720)})
         }
         val history = objects("history").mapNotNull { o ->
             val kind = o.getString("targetKind")
