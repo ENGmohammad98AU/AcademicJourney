@@ -2,7 +2,7 @@ package com.academicjourney.app.data
 import org.json.*
 import java.util.UUID
 object PlanningBackup {
- data class Data(val courses:List<CoursePlanEntity>,val logs:List<StudyLogEntity>,val settings:StudySettingsEntity?,val programs:List<ProgramStudyEntity>)
+ data class Data(val courses:List<CoursePlanEntity> = emptyList(),val logs:List<StudyLogEntity> = emptyList(),val settings:StudySettingsEntity? = null,val programs:List<ProgramStudyEntity> = emptyList())
  suspend fun read(d:AcademicDao)=Data(d.getPlans(),d.getStudyLogs(),d.getStudySettings(),d.getProgramStudies())
  fun encode(d:Data)=JSONObject().apply{
   put("courses",JSONArray().apply{d.courses.forEach{put(JSONObject().put("courseId",it.courseId).put("difficulty",it.difficulty).put("targetMinutes",it.targetMinutes))}})
