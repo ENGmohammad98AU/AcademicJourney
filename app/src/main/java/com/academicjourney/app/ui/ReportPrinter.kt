@@ -21,16 +21,16 @@ import java.io.FileOutputStream
 /** Export and printing use the same native, restorable PDF. */
 object ReportPrinter {
     fun exportProgramReport(context: Context, uri: Uri, universityName: String, program: ProgramEntity,
-        courses: List<CourseEntity>, onResult: (String) -> Unit) = export(context, uri, onResult) {
-        AcademicReportPdf.program(context, universityName, program, courses)
+        courses: List<CourseEntity>, durationConfirmed: Boolean = false, onResult: (String) -> Unit) = export(context, uri, onResult) {
+        AcademicReportPdf.program(context, universityName, program, courses, durationConfirmed)
     }
     fun exportHighSchoolReport(context: Context, uri: Uri, branchTitle: String,
         grades: List<HighSchoolGradeEntity>, onResult: (String) -> Unit) = export(context, uri, onResult) {
         AcademicReportPdf.highSchool(context, branchTitle, grades)
     }
     fun printProgramReport(context: Context, universityName: String, program: ProgramEntity,
-        courses: List<CourseEntity>, onResult: (String) -> Unit = {}) = print(context, program.name, true, onResult) {
-        AcademicReportPdf.program(context, universityName, program, courses)
+        courses: List<CourseEntity>, durationConfirmed: Boolean = false, onResult: (String) -> Unit = {}) = print(context, program.name, true, onResult) {
+        AcademicReportPdf.program(context, universityName, program, courses, durationConfirmed)
     }
     fun printHighSchoolReport(context: Context, branchTitle: String,
         grades: List<HighSchoolGradeEntity>, onResult: (String) -> Unit = {}) = print(context, branchTitle, false, onResult) {

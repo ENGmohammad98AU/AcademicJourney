@@ -19,17 +19,18 @@ import kotlin.math.max
 
 /** Native PDF pages: no hidden WebView, arbitrary delay, or screenshot clipping. */
 object AcademicReportPdf {
-    fun program(context: Context, university: String, program: ProgramEntity, courses: List<CourseEntity>): ByteArray {
+    fun program(context: Context, university: String, program: ProgramEntity, courses: List<CourseEntity>, durationConfirmed: Boolean = false): ByteArray {
         require(courses.isNotEmpty() && courses.all { it.programId == program.id }) { "لا توجد مقررات لهذا التقرير." }
         val backup = AcademicBackupManager.encode(listOf(UniversityEntity(program.universityId, university)),
-            listOf(program), courses, emptyList())
+            listOf(program), courses, emptyList(), planning = PlanningBackup.Data(programs = listOf(ProgramStudyEntity(program.id, durationConfirmed))))
         val report = Pages(context, university, program.name, landscape = true)
         val pdf = report.use { out ->
-            val standing = StudentStandingCalculator.calculate(university, program, courses)
+            val standing = StudentStandingCalculator.calculate(university, program, courses, durationConfirmed)
             val results = courses.map { GradeCalculator.calculate(it, program) }
             out.section("الملخص الأكاديمي")
-            out.paragraph("${standing.title}  •  المعدل العام: ${grade(GradeCalculator.average(courses, program))}  •  ناجح: ${results.count { it.isPassed == true }}  •  راسب: ${results.count { it.isPassed == false }}  •  المقررات: ${courses.size}")
+            out.paragraph("${standing.title}  •  المعدل العام: ${grade(GradeCalculator.overallAverage(courses, program))}  •  ناجح: ${results.count { it.isPassed == true }}  •  راسب: ${results.count { it.isPassed == false }}  •  المقررات: ${courses.size}")
             out.paragraph(standing.details)
+            if (MastersAverage.applies(program)) out.paragraph(MastersAverage.calculate(courses, program).explanation, small = true)
             out.paragraph("حد النجاح: ${grade(program.passingGrade)} / 100. يُجبر أي كسر إلى العدد الصحيح الأعلى. النجاح دون علامة لا يدخل في المعدل.", small = true)
             if (GradeCalculator.maximumAssistance(program) > 0) out.paragraph("تظهر درجات المساعدة بجانب النتيجة، وتُمنح وفق قواعد البرنامج عندما توصل الدرجة إلى حد النجاح.", small = true)
             out.paragraph("يمكن استيراد هذا PDF من «المزيد ← استيراد PDF أو JSON». يحتوي بيانات درجات هذا الفرع وملاحظاته فقط، ولا يغني عن النسخة الاحتياطية الشاملة للمواعيد والسجل والأرشيف.", small = true, tinted = true)
@@ -40,7 +41,7 @@ object AcademicReportPdf {
                 out.row(listOf(year.toString(), grade(GradeCalculator.average(selected.filter { it.semester == 1 }, program)),
                     grade(GradeCalculator.average(selected.filter { it.semester == 2 }, program)), grade(GradeCalculator.average(selected, program))))
             }
-            if (courses.any { it.creditHours != null }) out.paragraph("المعدل موزون بالساعات المعتمدة للمقررات ذات العلامات المكتملة.", small = true)
+            if (courses.any { it.creditHours != null } && !MastersAverage.isMcs(program)) out.paragraph("المعدل موزون بالساعات المعتمدة للمقررات ذات العلامات المكتملة.", small = true)
             courses.groupBy { it.academicYear to it.semester }.toSortedMap(compareBy<Pair<Int, Int>> { it.first }.thenBy { it.second }).forEach { (term, selected) ->
                 out.section("السنة ${term.first} • الفصل ${if (term.second == 1) "الأول" else "الثاني"}")
                 out.tableHeader(listOf("المقرر / الرمز أو الرقم", "الدرجات المدخلة", "قبل الجبر / بعده", "النهائية / الحالة"), listOf(.31f, .32f, .17f, .20f))
@@ -54,7 +55,7 @@ object AcademicReportPdf {
                     }
                     val state = "${grade(result.finalGrade)}\n$status" + if (result.assistancePoints > 0) "\n+${result.assistancePoints} مساعدة" else ""
                     val name = course.name + (if (course.code.isNotBlank()) "\n${course.code}" else "") + (course.creditHours?.let { " • $it ساعة" } ?: "")
-                    out.row(listOf(name, components(course, program), "${grade(result.rawGrade)} / ${grade(result.roundedGrade)}", state),
+                    out.row(listOf(name, components(course, program), "\u202A${grade(result.rawGrade)} / ${grade(result.roundedGrade)}\u202C", state),
                         stateColor = when (result.isPassed) { true -> Color.rgb(20, 108, 56); false -> Color.rgb(179, 38, 30); else -> null })
                     if (course.notes.isNotBlank()) out.paragraph("ملاحظة ${course.name}: ${course.notes}", small = true)
                 }

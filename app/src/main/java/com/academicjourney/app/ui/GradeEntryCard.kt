@@ -18,7 +18,10 @@ import com.academicjourney.app.domain.ProjectGradePolicy
 import java.util.Locale
 
 @Composable
-fun GradeEntryCard(course: CourseEntity, program: ProgramEntity, onSave: (CourseEntity) -> Unit) {
+fun GradeEntryCard(course: CourseEntity, program: ProgramEntity, onSave: (CourseEntity) -> Unit) = GradeEntryCard(course, program, null, onSave)
+
+@Composable
+fun GradeEntryCard(course: CourseEntity, program: ProgramEntity, actionLabel: String?, onSave: (CourseEntity) -> Unit) {
     val svu = program.gradingScheme == GradeCalculator.SVU_WEIGHTED
     val andalus = program.gradingScheme == GradeCalculator.ANDALUS_SPLIT_PRACTICAL_THEORY
     val direct = program.gradingScheme == GradeCalculator.SINGLE_FINAL_GRADE
@@ -370,6 +373,7 @@ fun GradeEntryCard(course: CourseEntity, program: ProgramEntity, onSave: (Course
             ) {
                 Text(
                     when {
+                        actionLabel != null -> actionLabel
                         project && hasExisting -> "تحديث درجة المشروع"
                         project -> "حفظ درجة المشروع"
                         direct && hasExisting -> "تحديث الدرجة النهائية"
@@ -385,7 +389,7 @@ fun GradeEntryCard(course: CourseEntity, program: ProgramEntity, onSave: (Course
                 InteractiveOutlinedButton(
                     onClick = { showClearDialog = true },
                     modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)
-                ) { Text("مسح الدرجة المحفوظة") }
+                ) { Text(if (actionLabel == null) "مسح الدرجة المحفوظة" else "مسح الدرجة في المسودة") }
             }
 
             if (showClearDialog) {
