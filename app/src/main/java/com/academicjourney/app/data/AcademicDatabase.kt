@@ -15,9 +15,9 @@ import androidx.sqlite.db.SupportSQLiteDatabase
         HighSchoolGradeEntity::class,
         GradeChangeEntity::class,
         AcademicEventEntity::class,
-        SemesterArchiveEntity::class
+        SemesterArchiveEntity::class,CoursePlanEntity::class,StudyLogEntity::class,StudySettingsEntity::class,ProgramStudyEntity::class
     ],
-    version = 10,
+    version = 11,
     exportSchema = false
 )
 abstract class AcademicDatabase : RoomDatabase() {
@@ -342,6 +342,17 @@ abstract class AcademicDatabase : RoomDatabase() {
             }
         }
 
+        val MIGRATION_10_11=object:Migration(10,11){override fun migrate(db:SupportSQLiteDatabase){
+            db.execSQL("ALTER TABLE ProgramEntity ADD COLUMN isArchived INTEGER NOT NULL DEFAULT 0")
+            db.execSQL("ALTER TABLE AcademicEventEntity ADD COLUMN durationMinutes INTEGER NOT NULL DEFAULT 120")
+            db.execSQL("CREATE TABLE IF NOT EXISTS CoursePlanEntity (courseId INTEGER NOT NULL PRIMARY KEY, difficulty INTEGER NOT NULL, targetMinutes INTEGER NOT NULL, FOREIGN KEY(courseId) REFERENCES CourseEntity(id) ON UPDATE NO ACTION ON DELETE CASCADE)")
+            db.execSQL("CREATE TABLE IF NOT EXISTS StudyLogEntity (id TEXT NOT NULL PRIMARY KEY, courseId INTEGER NOT NULL, day INTEGER NOT NULL, minutes INTEGER NOT NULL, FOREIGN KEY(courseId) REFERENCES CourseEntity(id) ON UPDATE NO ACTION ON DELETE CASCADE)")
+            db.execSQL("CREATE INDEX IF NOT EXISTS index_StudyLogEntity_courseId ON StudyLogEntity(courseId)")
+            db.execSQL("CREATE TABLE IF NOT EXISTS StudySettingsEntity (id INTEGER NOT NULL PRIMARY KEY, dailyMinutes INTEGER NOT NULL)")
+            db.execSQL("CREATE TABLE IF NOT EXISTS ProgramStudyEntity (programId INTEGER NOT NULL PRIMARY KEY, durationConfirmed INTEGER NOT NULL, FOREIGN KEY(programId) REFERENCES ProgramEntity(id) ON UPDATE NO ACTION ON DELETE CASCADE)")
+            db.execSQL("UPDATE ProgramEntity SET isArchived=1 WHERE name LIKE '%الدراسات الدولية%' AND name LIKE '%الدبلوماسية%'")
+            db.execSQL("UPDATE CourseEntity SET creditHours=CASE WHEN UPPER(TRIM(code))='PRJ.40' THEN 22 ELSE 7 END WHERE programId IN (SELECT id FROM ProgramEntity WHERE degreeType LIKE '%ماجستير%' AND name LIKE '%إدارة الأعمال%')")
+        }}
         fun get(context: Context): AcademicDatabase = INSTANCE ?: synchronized(this) {
             INSTANCE ?: Room.databaseBuilder(
                 context.applicationContext,
@@ -356,7 +367,7 @@ abstract class AcademicDatabase : RoomDatabase() {
                     MIGRATION_6_7,
                     MIGRATION_7_8,
                     MIGRATION_8_9,
-                    MIGRATION_9_10
+                    MIGRATION_9_10,MIGRATION_10_11
                 )
                 .build()
                 .also { INSTANCE = it }

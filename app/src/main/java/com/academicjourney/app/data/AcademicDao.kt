@@ -2,6 +2,22 @@ package com.academicjourney.app.data
 import androidx.room.*
 import kotlinx.coroutines.flow.Flow
 @Dao interface AcademicDao {
+@Update suspend fun updateProgram(item:ProgramEntity)
+@Query("SELECT * FROM CoursePlanEntity ORDER BY courseId") fun observePlans():Flow<List<CoursePlanEntity>>
+@Query("SELECT * FROM StudyLogEntity ORDER BY day DESC, id") fun observeStudyLogs():Flow<List<StudyLogEntity>>
+@Query("SELECT * FROM StudySettingsEntity WHERE id=1") fun observeStudySettings():Flow<StudySettingsEntity?>
+@Query("SELECT * FROM ProgramStudyEntity ORDER BY programId") fun observeProgramStudies():Flow<List<ProgramStudyEntity>>
+@Query("SELECT * FROM CoursePlanEntity ORDER BY courseId") suspend fun getPlans():List<CoursePlanEntity>
+@Query("SELECT * FROM StudyLogEntity ORDER BY day DESC, id") suspend fun getStudyLogs():List<StudyLogEntity>
+@Query("SELECT * FROM StudySettingsEntity WHERE id=1") suspend fun getStudySettings():StudySettingsEntity?
+@Query("SELECT * FROM ProgramStudyEntity ORDER BY programId") suspend fun getProgramStudies():List<ProgramStudyEntity>
+@Upsert suspend fun savePlans(items:List<CoursePlanEntity>)
+@Upsert suspend fun saveStudySettings(item:StudySettingsEntity)
+@Upsert suspend fun saveProgramStudies(items:List<ProgramStudyEntity>)
+@Insert(onConflict=OnConflictStrategy.IGNORE) suspend fun insertStudyLogs(items:List<StudyLogEntity>)
+@Query("DELETE FROM StudyLogEntity WHERE id=:id") suspend fun deleteStudyLog(id:String)
+@Query("UPDATE ProgramEntity SET isArchived=:archived WHERE id=:id") suspend fun setProgramArchived(id:Long,archived:Boolean)
+
 @Query("SELECT * FROM GradeChangeEntity ORDER BY createdAt DESC, id") fun observeHistory():Flow<List<GradeChangeEntity>>
 @Query("SELECT * FROM AcademicEventEntity ORDER BY startsAt, id") fun observeEvents():Flow<List<AcademicEventEntity>>
 @Query("SELECT * FROM SemesterArchiveEntity ORDER BY createdAt DESC, id") fun observeArchives():Flow<List<SemesterArchiveEntity>>

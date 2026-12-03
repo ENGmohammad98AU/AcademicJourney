@@ -2,7 +2,7 @@ package com.academicjourney.app.data
 import androidx.room.*
 @Entity data class UniversityEntity(@PrimaryKey(autoGenerate=true) val id:Long=0,val name:String)
 @Entity(foreignKeys=[ForeignKey(entity=UniversityEntity::class,parentColumns=["id"],childColumns=["universityId"],onDelete=ForeignKey.CASCADE)],indices=[Index("universityId")])
-data class ProgramEntity(@PrimaryKey(autoGenerate=true) val id:Long=0,val universityId:Long,val name:String,val degreeType:String="",val gradingScheme:String,val assignmentWeight:Double=0.0,val examWeight:Double=0.0,val passingGrade:Double)
+data class ProgramEntity(@PrimaryKey(autoGenerate=true) val id:Long=0,val universityId:Long,val name:String,val degreeType:String="",val gradingScheme:String,val assignmentWeight:Double=0.0,val examWeight:Double=0.0,val passingGrade:Double,@ColumnInfo(defaultValue="0") val isArchived:Boolean=false)
 @Entity(foreignKeys=[ForeignKey(entity=ProgramEntity::class,parentColumns=["id"],childColumns=["programId"],onDelete=ForeignKey.CASCADE)],indices=[Index("programId")])
 data class CourseEntity(
     @PrimaryKey(autoGenerate = true) val id: Long = 0,
@@ -46,7 +46,8 @@ data class AcademicEventEntity(
     val place: String,
     val startsAt: Long,
     val reminderMinutes: Int? = null,
-    val notifiedAt: Long? = null
+    val notifiedAt: Long? = null,
+    @ColumnInfo(defaultValue="120") val durationMinutes:Int=120
 )
 
 @Entity(indices = [Index("programId")])
@@ -70,3 +71,11 @@ data class HighSchoolGradeEntity(
     val displayOrder: Int,
     val grade: Int? = null
 )
+
+@Entity(foreignKeys=[ForeignKey(entity=CourseEntity::class,parentColumns=["id"],childColumns=["courseId"],onDelete=ForeignKey.CASCADE)])
+data class CoursePlanEntity(@PrimaryKey val courseId:Long,val difficulty:Int=3,val targetMinutes:Int=360)
+@Entity(foreignKeys=[ForeignKey(entity=CourseEntity::class,parentColumns=["id"],childColumns=["courseId"],onDelete=ForeignKey.CASCADE)],indices=[Index("courseId")])
+data class StudyLogEntity(@PrimaryKey val id:String,val courseId:Long,val day:Long,val minutes:Int)
+@Entity data class StudySettingsEntity(@PrimaryKey val id:Int=1,val dailyMinutes:Int=90)
+@Entity(foreignKeys=[ForeignKey(entity=ProgramEntity::class,parentColumns=["id"],childColumns=["programId"],onDelete=ForeignKey.CASCADE)])
+data class ProgramStudyEntity(@PrimaryKey val programId:Long,val durationConfirmed:Boolean=false)
