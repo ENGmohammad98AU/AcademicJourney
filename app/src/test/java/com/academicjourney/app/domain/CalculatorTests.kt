@@ -85,6 +85,77 @@ class CalculatorTests {
     }
 
     @Test
+    fun practicalGradeCanBeStoredWithoutTheoryAndRemainsPending() {
+        val practicalTheory = program(GradeCalculator.PRACTICAL_THEORY, 0.0, 0.0, 50.0)
+        val partial = course(practicalGrade = 35.0, theoryGrade = null)
+
+        assertNull(GradeCalculator.validatePartialPracticalTheory(35.0, null))
+        assertNull(GradeCalculator.calculate(partial, practicalTheory).finalGrade)
+        assertNull(GradeCalculator.calculate(partial, practicalTheory).isPassed)
+    }
+
+    @Test
+    fun singleFinalGradeUsesOneFieldAndPassesAtFiftyAfterCeiling() {
+        val translation = program(
+            GradeCalculator.SINGLE_FINAL_GRADE,
+            assignment = 0.0,
+            exam = 0.0,
+            passing = 50.0,
+            name = "الترجمة في اللغة الإنكليزية – التعليم المفتوح"
+        )
+
+        val missing = GradeCalculator.calculate(course(), translation)
+        val failed = GradeCalculator.calculate(course(directGrade = 49.0), translation)
+        val roundedPass = GradeCalculator.calculate(course(directGrade = 49.1), translation)
+
+        assertNull(missing.finalGrade)
+        assertFalse(failed.isPassed == true)
+        assertEquals(49.1, roundedPass.rawGrade ?: 0.0, 0.001)
+        assertEquals(50.0, roundedPass.finalGrade ?: 0.0, 0.001)
+        assertTrue(roundedPass.isPassed == true)
+        assertNull(PartialGradePreviewBuilder.forCourse(course(directGrade = 75.0), translation))
+    }
+
+    @Test
+    fun partialPreviewShowsEnteredPracticalAndNamesMissingTheory() {
+        val preview = PartialGradePreviewBuilder.forCourse(
+            course(practicalGrade = 35.0, theoryGrade = null),
+            program(GradeCalculator.PRACTICAL_THEORY, 0.0, 0.0, 50.0)
+        )
+
+        assertEquals(1, preview?.entered?.size)
+        assertEquals("درجة العملي", preview?.entered?.single()?.label)
+        assertEquals(35.0, preview?.entered?.single()?.value ?: 0.0, 0.001)
+        assertEquals("لم يتم إدخال درجة النظري بعد.", preview?.missingNotice)
+    }
+
+    @Test
+    fun partialPreviewDisappearsWhenNoGradeOrAllGradesArePresent() {
+        assertNull(
+            PartialGradePreviewBuilder.build(
+                listOf("درجة العملي" to null, "درجة النظري" to null)
+            )
+        )
+        assertNull(
+            PartialGradePreviewBuilder.build(
+                listOf("درجة العملي" to 35.0, "درجة النظري" to 45.0)
+            )
+        )
+    }
+
+    @Test
+    fun partialComponentsStillRejectAnImpossibleTotal() {
+        assertEquals(
+            "يجب أن يكون مجموع الدرجات المدخلة بين 0 و100.",
+            GradeCalculator.validatePartialPracticalTheory(75.0, 30.0)
+        )
+        assertEquals(
+            "يجب أن يكون مجموع الدرجات المدخلة بين 0 و100.",
+            GradeCalculator.validatePartialAndalus(60.0, 45.0, null)
+        )
+    }
+
+    @Test
     fun andalusGradeAddsStudentWorkPracticalExamAndTheoryWithoutExceeding100() {
         val andalus = program(
             GradeCalculator.ANDALUS_SPLIT_PRACTICAL_THEORY,
@@ -175,6 +246,48 @@ class CalculatorTests {
     }
 
     @Test
+    fun mbaAndMcsProjectsUseOneDirectProjectGrade() {
+        val mba = program(
+            GradeCalculator.SVU_WEIGHTED,
+            assignment = 30.0,
+            exam = 70.0,
+            passing = 60.0,
+            name = "ماجستير التأهيل والتخصص في إدارة الأعمال"
+        )
+        val mcs = program(
+            GradeCalculator.SVU_WEIGHTED,
+            assignment = 40.0,
+            exam = 60.0,
+            passing = 60.0,
+            name = "ماجستير التأهيل والتخصص في علوم الحاسوب"
+        )
+        val mbaProject = course(code = "PRJ.40", examGrade = 78.4)
+        val mcsProject = course(code = "MPR", examGrade = 64.0)
+
+        assertTrue(ProjectGradePolicy.usesSingleProjectGrade(mbaProject, mba))
+        assertTrue(ProjectGradePolicy.usesSingleProjectGrade(mcsProject, mcs))
+        assertEquals(78.4, GradeCalculator.calculate(mbaProject, mba).rawGrade ?: 0.0, 0.001)
+        assertEquals(79.0, GradeCalculator.calculate(mbaProject, mba).finalGrade ?: 0.0, 0.001)
+        assertEquals(64.0, GradeCalculator.calculate(mcsProject, mcs).finalGrade ?: 0.0, 0.001)
+        assertNull(PartialGradePreviewBuilder.forCourse(mbaProject, mba))
+    }
+
+    @Test
+    fun legacyProjectComponentsKeepTheirPreviousWeightedResult() {
+        val mcs = program(
+            GradeCalculator.SVU_WEIGHTED,
+            assignment = 40.0,
+            exam = 60.0,
+            passing = 60.0,
+            name = "ماجستير التأهيل والتخصص في علوم الحاسوب"
+        )
+        val legacy = course(code = "MPR", assignmentGrade = 80.0, examGrade = 70.0)
+
+        assertEquals(74.0, ProjectGradePolicy.displayedGrade(legacy, mcs) ?: 0.0, 0.001)
+        assertEquals(74.0, GradeCalculator.calculate(legacy, mcs).finalGrade ?: 0.0, 0.001)
+    }
+
+    @Test
     fun weightedAverageUsesCreditHours() {
         val weighted = program(GradeCalculator.SVU_WEIGHTED, 20.0, 80.0, 50.0)
         val courses = listOf(
@@ -228,12 +341,15 @@ class CalculatorTests {
 
     private fun course(
         id: Long = 1,
+        name: String = "اختبار",
+        code: String = "",
         practicalGrade: Double? = null,
         theoryGrade: Double? = null,
         assignmentGrade: Double? = null,
         examGrade: Double? = null,
         studentWorkGrade: Double? = null,
         practicalExamGrade: Double? = null,
+        directGrade: Double? = null,
         creditHours: Int? = null,
         academicYear: Int = 1,
         semester: Int = 1,
@@ -241,7 +357,8 @@ class CalculatorTests {
     ) = CourseEntity(
         id = id,
         programId = 1,
-        name = "اختبار",
+        name = name,
+        code = code,
         academicYear = academicYear,
         semester = semester,
         practicalGrade = practicalGrade,
@@ -250,6 +367,7 @@ class CalculatorTests {
         examGrade = examGrade,
         studentWorkGrade = studentWorkGrade,
         practicalExamGrade = practicalExamGrade,
+        directGrade = directGrade,
         creditHours = creditHours,
         passedWithoutGrade = passedWithoutGrade
     )
