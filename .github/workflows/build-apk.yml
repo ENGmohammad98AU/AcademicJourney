@@ -3,7 +3,7 @@ name: Build Android APK
 on:
   workflow_dispatch:
   push:
-    branches: [ "main", "master", "codex/v1.5.0", "codex/v1.5.1", "codex/v1.5.2" ]
+    branches: [ "main", "master", "codex/v1.5.0", "codex/v1.5.1", "codex/v1.5.2", "codex/v1.6.0" ]
 
 jobs:
   build:
@@ -24,7 +24,24 @@ jobs:
           gradle-version: '8.11.1'
 
       - name: Test, lint and build APKs
-        run: gradle testDebugUnitTest lintDebug assembleDebug assembleRelease --stacktrace
+        run: gradle testDebugUnitTest lintDebug assembleDebug assembleRelease assembleDebugAndroidTest --stacktrace
+
+      - name: Enable emulator acceleration
+        run: |
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+          sudo udevadm control --reload-rules
+          sudo udevadm trigger --name-match=kvm
+
+      - name: Verify native PDF creation, rendering and restoration
+        uses: reactivecircus/android-emulator-runner@v2
+        with:
+          api-level: 29
+          arch: x86_64
+          profile: Nexus 6
+          disable-animations: true
+          script: |
+            gradle connectedDebugAndroidTest --stacktrace
+            adb pull /sdcard/Android/data/com.academicjourney.app/files/pdf-evidence app/build/reports/pdf
 
       - name: Upload installable debug APK
         uses: actions/upload-artifact@v4
