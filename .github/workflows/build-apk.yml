@@ -40,7 +40,7 @@ jobs:
           profile: Nexus 6
           disable-animations: true
           script: |
-            gradle connectedDebugAndroidTest --stacktrace
+            gradle connectedDebugAndroidTest -Pandroid.injected.androidTest.leaveApksInstalledAfterRun=true --stacktrace
             adb pull /sdcard/Android/data/com.academicjourney.app/files/pdf-evidence app/build/reports/pdf
 
       - name: Upload installable debug APK
@@ -57,6 +57,7 @@ jobs:
           name: AcademicJourney-verification
           path: |
             app/build/reports/tests/testDebugUnitTest
+            app/build/reports/androidTests/connected
             app/build/reports/journey-ui
             app/build/reports/pdf
             app/build/reports/lint-results-debug.html
