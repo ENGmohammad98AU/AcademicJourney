@@ -19,6 +19,7 @@ object GradeCalculator {
     const val SVU_WEIGHTED = "SVU_WEIGHTED"
     const val PRACTICAL_THEORY = "PRACTICAL_THEORY"
     const val ANDALUS_SPLIT_PRACTICAL_THEORY = "ANDALUS_SPLIT_PRACTICAL_THEORY"
+    const val SINGLE_FINAL_GRADE = "SINGLE_FINAL_GRADE"
 
     fun calculate(course: CourseEntity, program: ProgramEntity): GradeResult {
         if (course.passedWithoutGrade) {
@@ -32,11 +33,19 @@ object GradeCalculator {
         }
         val rawGrade = when (program.gradingScheme) {
             SVU_WEIGHTED -> {
-                val assignment = course.assignmentGrade ?: return GradeResult(null, null)
-                val exam = course.examGrade ?: return GradeResult(null, null)
-                if (!valid(assignment) || !valid(exam)) return GradeResult(null, null)
-                assignment * program.assignmentWeight / 100.0 +
-                    exam * program.examWeight / 100.0
+                if (ProjectGradePolicy.usesSingleProjectGrade(course, program)) {
+                    if (listOfNotNull(course.assignmentGrade, course.examGrade).any { !valid(it) }) {
+                        return GradeResult(null, null)
+                    }
+                    ProjectGradePolicy.displayedGrade(course, program)
+                        ?: return GradeResult(null, null)
+                } else {
+                    val assignment = course.assignmentGrade ?: return GradeResult(null, null)
+                    val exam = course.examGrade ?: return GradeResult(null, null)
+                    if (!valid(assignment) || !valid(exam)) return GradeResult(null, null)
+                    assignment * program.assignmentWeight / 100.0 +
+                        exam * program.examWeight / 100.0
+                }
             }
 
             PRACTICAL_THEORY -> {
@@ -58,6 +67,12 @@ object GradeCalculator {
                     return GradeResult(null, null)
                 }
                 studentWork + practicalExam + theory
+            }
+
+            SINGLE_FINAL_GRADE -> {
+                val grade = course.directGrade ?: return GradeResult(null, null)
+                if (!valid(grade)) return GradeResult(null, null)
+                grade
             }
 
             else -> return GradeResult(null, null)
@@ -102,6 +117,15 @@ object GradeCalculator {
         else -> null
     }
 
+    /** Validates whichever components are currently available without requiring both fields. */
+    fun validatePartialPracticalTheory(practical: Double?, theory: Double?): String? = when {
+        listOfNotNull(practical, theory).any { !valid(it) } ->
+            "يجب أن تكون كل درجة بين 0 و100."
+        listOfNotNull(practical, theory).sum() > 100 ->
+            "يجب أن يكون مجموع الدرجات المدخلة بين 0 و100."
+        else -> null
+    }
+
     fun validateAndalus(studentWork: Double, practicalExam: Double, theory: Double): String? = when {
         !valid(studentWork) || !valid(practicalExam) || !valid(theory) ->
             "يجب أن تكون كل درجة بين 0 و100."
@@ -110,8 +134,34 @@ object GradeCalculator {
         else -> null
     }
 
+    /** Supports saving student work, practical exam and theory independently. */
+    fun validatePartialAndalus(
+        studentWork: Double?,
+        practicalExam: Double?,
+        theory: Double?
+    ): String? = when {
+        listOfNotNull(studentWork, practicalExam, theory).any { !valid(it) } ->
+            "يجب أن تكون كل درجة بين 0 و100."
+        listOfNotNull(studentWork, practicalExam, theory).sum() > 100 ->
+            "يجب أن يكون مجموع الدرجات المدخلة بين 0 و100."
+        else -> null
+    }
+
     fun validateSvu(assignment: Double, exam: Double): String? =
         if (!valid(assignment) || !valid(exam)) "يجب أن تكون كل درجة بين 0 و100." else null
+
+    fun validatePartialSvu(assignment: Double?, exam: Double?): String? =
+        if (listOfNotNull(assignment, exam).any { !valid(it) }) {
+            "يجب أن تكون كل درجة بين 0 و100."
+        } else {
+            null
+        }
+
+    fun validateProjectGrade(grade: Double?): String? =
+        if (grade != null && !valid(grade)) "يجب أن تكون درجة المشروع بين 0 و100." else null
+
+    fun validateDirectGrade(grade: Double?): String? =
+        if (grade != null && !valid(grade)) "يجب أن تكون الدرجة النهائية بين 0 و100." else null
 
     /** Uses credit-hour weighting when every graded course has supplied credit hours. */
     fun average(courses: List<CourseEntity>, program: ProgramEntity): Double? {
@@ -119,6 +169,8 @@ object GradeCalculator {
             calculate(course, program).finalGrade?.let { grade -> course to grade }
         }
         if (graded.isEmpty()) return null
+        if(MastersAverage.isMcs(program))return graded.map{it.second}.average()
+        if(MastersAverage.isMba(program))return graded.sumOf{it.second*MastersAverage.units(it.first)}/graded.sumOf{MastersAverage.units(it.first)}
 
         val canWeight = graded.all { (course, _) -> (course.creditHours ?: 0) > 0 }
         if (!canWeight) return graded.map { it.second }.average()
@@ -127,6 +179,7 @@ object GradeCalculator {
         return graded.sumOf { (course, grade) -> grade * requireNotNull(course.creditHours) } / totalHours
     }
 
+    fun overallAverage(courses:List<CourseEntity>,program:ProgramEntity):Double?=if(MastersAverage.applies(program))MastersAverage.calculate(courses,program).value else average(courses,program)
     fun semesterAverage(courses: List<CourseEntity>, program: ProgramEntity): Double? =
         average(courses, program)
 

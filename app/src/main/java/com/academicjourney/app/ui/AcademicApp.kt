@@ -4,8 +4,13 @@ import android.media.MediaPlayer
 import android.net.Uri
 import android.widget.VideoView
 import kotlin.math.roundToInt
+import androidx.compose.animation.core.RepeatMode
+import androidx.compose.animation.core.animateFloat
 import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.infiniteRepeatable
+import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.animation.core.spring
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.ui.graphics.drawscope.Stroke
@@ -47,26 +52,44 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.TextFieldValue
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
+import androidx.compose.ui.window.Dialog
+import androidx.compose.ui.window.DialogProperties
 import com.academicjourney.app.BuildConfig
 import com.academicjourney.app.R
 import com.academicjourney.app.data.CourseEntity
+import com.academicjourney.app.data.DiplomacyCurriculum
 import com.academicjourney.app.data.HighSchoolGradeEntity
 import com.academicjourney.app.data.HighSchoolSeedData
+import com.academicjourney.app.data.LatakiaTranslationCurriculum
 import com.academicjourney.app.data.ProgramEntity
 import com.academicjourney.app.data.UniversityEntity
+import com.academicjourney.app.domain.AcademicCelebration
+import com.academicjourney.app.domain.AcademicCelebrationDetector
+import com.academicjourney.app.domain.MastersAverage
+import com.academicjourney.app.data.FinancialTechnologyCurriculum
 import com.academicjourney.app.domain.GradeCalculator
+import com.academicjourney.app.domain.CourseSearch
 import com.academicjourney.app.domain.HighSchoolCalculator
+import com.academicjourney.app.domain.PartialGradePreview
+import com.academicjourney.app.domain.PartialGradePreviewBuilder
 import com.academicjourney.app.domain.StudentStandingCalculator
 import kotlinx.coroutines.delay
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
 
-private sealed interface Screen {
+private sealed interface Screen : java.io.Serializable {
+    data class Tool(val mode: String, val programId: Long = 0) : Screen
+    data object Current : Screen
+    data object More : Screen
+    data object History : Screen
+    data object Archives : Screen
+    data class Dates(val courseId: Long? = null) : Screen
     data object Home : Screen
     data object Universities : Screen
     data object HighSchool : Screen
@@ -80,149 +103,297 @@ private sealed interface Screen {
 }
 
 @Composable
-fun AcademicApp(vm: AcademicViewModel) {
+fun AcademicApp(vm: AcademicViewModel, openCourse: Long = 0, openProgram: Long = 0, launchToken: Long = 0) {
     val universities by vm.universities.collectAsState()
     val programs by vm.programs.collectAsState()
     val courses by vm.courses.collectAsState()
     val highSchoolGrades by vm.highSchoolGrades.collectAsState()
-    var screen by remember { mutableStateOf<Screen>(Screen.Home) }
+    val events by vm.events.collectAsState()
+    val history by vm.history.collectAsState()
+    val archives by vm.archives.collectAsState()
+    val programStates by vm.programStudies.collectAsState()
+    val pendingCelebration by vm.pendingCelebration.collectAsState()
+    val batchPreview by vm.batchPreview.collectAsState()
+    val batchBusy by vm.batchBusy.collectAsState()
+    val pinned by vm.pinnedProgram.collectAsState()
+    val lastCourse by vm.lastCourse.collectAsState()
+    val lastBackup by vm.lastBackup.collectAsState()
+    val preview by vm.restorePreview.collectAsState()
+    val busy by vm.restoreBusy.collectAsState()
+    val message by vm.message.collectAsState()
+    var screen by rememberSaveable { mutableStateOf<Screen>(Screen.Home) }
+    var eventBack by rememberSaveable { mutableStateOf<Screen>(Screen.More) }
+    val pageState = androidx.compose.runtime.saveable.rememberSaveableStateHolder()
     var showIntro by rememberSaveable { mutableStateOf(true) }
     var backupMessage by rememberSaveable { mutableStateOf<String?>(null) }
+    var celebration by remember { mutableStateOf<AcademicCelebration?>(null) }
+    val snackbar = remember { SnackbarHostState() }
 
-    val createBackupLauncher = rememberLauncherForActivityResult(
-        contract = ActivityResultContracts.CreateDocument("application/json")
-    ) { uri ->
-        uri?.let {
-            backupMessage = "جارٍ تجهيز النسخة الاحتياطية..."
-            vm.exportBackup(it) { result -> backupMessage = result }
+    val navigate: (String) -> Unit = { screen = when (it) {
+        "current" -> Screen.Current
+        "stats" -> Screen.Statistics
+        "more" -> Screen.More
+        else -> Screen.Home
+    } }
+    val selectProgram: (Long) -> Unit = {
+        if (pinned == 0L) vm.pinProgram(it)
+        screen = Screen.Program(it)
+    }
+    val selectCourse: (Long) -> Unit = { vm.rememberCourse(it); screen = Screen.Course(it) }
+    val schedule: (Long) -> Unit = { eventBack = screen; screen = Screen.Dates(it) }
+    val save: (CourseEntity) -> Unit = { updated ->
+        vm.saveCourse(updated) { before, after ->
+            programs.firstOrNull { it.id == after.programId }?.let { program ->
+                val event = AcademicCelebrationDetector.detect(
+                    universityName = universities.firstOrNull { it.id == program.universityId }?.name.orEmpty(),
+                    program = program,
+                    courses = courses.filter { it.programId == program.id }.map { if (it.id == before.id) before else it },
+                    originalCourse = before, updatedCourse = after, durationConfirmed = programStates.firstOrNull { it.programId == program.id }?.durationConfirmed ?: false)
+                if (event != null) celebration = event
+            }
         }
     }
-    val restoreBackupLauncher = rememberLauncherForActivityResult(
-        contract = ActivityResultContracts.OpenDocument()
-    ) { uri ->
-        uri?.let {
-            backupMessage = "جارٍ التحقق من النسخة الاحتياطية واستعادة البيانات..."
-            vm.importBackup(it) { result -> backupMessage = result }
-        }
+    val createBackupLauncher = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("application/json")) { uri ->
+        uri?.let { backupMessage = "جارٍ تجهيز النسخة الاحتياطية…"; vm.exportBackup(it) { result -> backupMessage = result; vm.message.value = result } }
     }
+    val restoreBackupLauncher = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
+        uri?.let { backupMessage = "جارٍ قراءة النسخة ومعاينة الفروق…"; vm.importBackup(it) { result -> backupMessage = result; vm.message.value = result } }
+    }
+    val exportBackup = {
+        val stamp = SimpleDateFormat("yyyyMMdd-HHmm", Locale.US).format(Date())
+        createBackupLauncher.launch("AcademicJourney-backup-$stamp.json")
+    }
+    val importBackup = { restoreBackupLauncher.launch(arrayOf("application/pdf", "application/json", "text/plain", "application/octet-stream")) }
 
     LaunchedEffect(Unit) { vm.ensureSeeded() }
+    LaunchedEffect(pendingCelebration) { pendingCelebration?.let { celebration = it; vm.pendingCelebration.value = null } }
+    LaunchedEffect(launchToken) {
+        if (openCourse > 0) selectCourse(openCourse)
+        else if (openProgram > 0) selectProgram(openProgram)
+    }
+    LaunchedEffect(message) { message?.let { text ->
+        snackbar.showSnackbar(text, withDismissAction = true)
+        if (vm.message.value == text) vm.message.value = null
+    } }
 
-    BackHandler(enabled = screen !is Screen.Home) {
+    fun back() {
         screen = when (val s = screen) {
-            Screen.Home -> Screen.Home
-            Screen.Universities -> Screen.Home
-            Screen.HighSchool -> Screen.Home
+            Screen.Home, Screen.Current, Screen.More, Screen.Statistics, Screen.Universities, Screen.HighSchool -> Screen.Home
+            Screen.History, Screen.Archives -> Screen.More
+            is Screen.Dates -> eventBack
+            is Screen.Tool -> if (s.programId > 0) Screen.Program(s.programId) else Screen.More
             is Screen.HighSchoolBranch -> Screen.HighSchool
-            is Screen.University -> Screen.Universities
-            is Screen.Program -> programs.firstOrNull { it.id == s.id }?.let { Screen.University(it.universityId) } ?: Screen.Universities
+            is Screen.University -> Screen.Home
+            is Screen.Program -> programs.firstOrNull { it.id == s.id }?.let { Screen.University(it.universityId) } ?: Screen.Home
             is Screen.Year -> Screen.Program(s.programId)
             is Screen.Semester -> Screen.Year(s.programId, s.year)
-            is Screen.Course -> {
-                val c = courses.firstOrNull { it.id == s.id }
-                if (c != null) Screen.Semester(c.programId, c.academicYear, c.semester) else Screen.Home
+            is Screen.Course -> courses.firstOrNull { it.id == s.id }?.let { Screen.Year(it.programId, it.academicYear) } ?: Screen.Home
+        }
+    }
+    BackHandler(enabled = screen !is Screen.Home && !showIntro) { back() }
+
+    CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Rtl, LocalJourneyNavigation provides navigate) {
+        AcademicJourneyTheme {
+            Box(Modifier.fillMaxSize()) {
+                if (showIntro) IntroVideoScreen(onFinished = { showIntro = false })
+                else pageState.SaveableStateProvider(screen.toString()) {
+                    when (val s = screen) {
+                        Screen.Home -> JourneyDashboard(universities, programs, courses, events, pinned, lastCourse,
+                            { screen = Screen.University(it) }, selectProgram, selectCourse,
+                            { eventBack = Screen.Home; screen = Screen.Dates() }, { screen = Screen.HighSchool }, programStates)
+                        Screen.Current -> CurrentSemesterScreen(programs, universities, courses, vm, save, schedule)
+                        Screen.More -> JourneyMoreScreen(vm, programs, universities, pinned, lastBackup, backupMessage,
+                            exportBackup, importBackup, { eventBack = Screen.More; screen = Screen.Dates() },
+                            { screen = Screen.History }, { screen = Screen.Archives }, { screen = Screen.HighSchool }, { screen = Screen.Tool(it) })
+                        is Screen.Tool -> when (s.mode) {
+                            "study" -> StudyPlanScreen(vm, ::back)
+                            "secure" -> SecureBackupScreen(vm, ::back)
+                            "curriculum" -> CurriculumScreen(vm, ::back)
+                            "removed" -> RemovedProgramsScreen(vm, ::back)
+                            "mba" -> MbaSettingsScreen(s.programId, vm, ::back)
+                            else -> SmartToolsScreen(s.mode, s.programId, vm, ::back)
+                        }
+                        Screen.History -> HistoryScreen(history, courses, highSchoolGrades, vm, ::back)
+                        Screen.Archives -> ArchiveScreen(archives, ::back)
+                        is Screen.Dates -> EventsScreen(events, courses, programs, vm, s.courseId, ::back)
+                        Screen.Universities -> UniversitiesScreen(universities, programs, courses,
+                            onBack = ::back, onHome = { screen = Screen.Home },
+                            onUniversity = { screen = Screen.University(it) }, onStatistics = { screen = Screen.Statistics })
+                        Screen.HighSchool -> HighSchoolScreen(highSchoolGrades, ::back, { screen = Screen.HighSchoolBranch(it) })
+                        is Screen.HighSchoolBranch -> HighSchoolBranchScreen(s.branch,
+                            highSchoolGrades.filter { it.branch == s.branch }, ::back, vm::saveHighSchoolGrade)
+                        Screen.Statistics -> StatisticsScreen(universities, programs, courses, highSchoolGrades,
+                            { screen = Screen.Home }, selectProgram, { screen = Screen.HighSchool })
+                        is Screen.University -> UniversityScreen(universities.firstOrNull { it.id == s.id },
+                            programs.filter { it.universityId == s.id }, courses, ::back, selectProgram)
+                        is Screen.Program -> ProgramScreen(programs.firstOrNull { it.id == s.id },
+                            programs.firstOrNull { it.id == s.id }?.let { p -> universities.firstOrNull { it.id == p.universityId }?.name }.orEmpty(),
+                            courses.filter { it.programId == s.id }, ::back, { screen = Screen.Year(s.id, it) }, selectCourse,
+                            programStates.firstOrNull { it.programId == s.id }?.durationConfirmed ?: false, { screen = Screen.Tool(it, s.id) })
+                        is Screen.Year -> ExpandableYearScreen(programs.firstOrNull { it.id == s.programId }, s.year,
+                            courses.filter { it.programId == s.programId && it.academicYear == s.year }, vm, ::back, save, schedule)
+                        is Screen.Semester -> ExpandableYearScreen(programs.firstOrNull { it.id == s.programId }, s.year,
+                            courses.filter { it.programId == s.programId && it.academicYear == s.year }, vm, ::back, save, schedule)
+                        is Screen.Course -> {
+                            val c = courses.firstOrNull { it.id == s.id }
+                            val p = programs.firstOrNull { it.id == c?.programId }
+                            JourneyPage(c?.name ?: "المقرر", ::back) { pad ->
+                                LazyColumn(Modifier.padding(pad), contentPadding = PaddingValues(16.dp)) {
+                                    if (c != null && p != null) item { CourseAccordion(c, p, true, {}, save, vm, schedule, canCollapse = false) }
+                                }
+                            }
+                        }
+                    }
+                }
+                if (!showIntro) SnackbarHost(snackbar, Modifier.align(Alignment.BottomCenter).padding(start = 16.dp, end = 16.dp, bottom = 96.dp))
+                preview?.let { RestorePreviewDialog(it, busy, vm::confirmRestore, vm::cancelRestore) }
+                batchPreview?.let { BatchPreviewDialog(it, batchBusy, { vm.applyBatch() }, { vm.batchPreview.value = null }) }
+                celebration?.let { AcademicCelebrationDialog(it) { celebration = null } }
             }
-            Screen.Statistics -> Screen.Home
+        }
+    }
+}
+
+@Composable
+private fun AcademicCelebrationDialog(
+    event: AcademicCelebration,
+    onDismiss: () -> Unit
+) {
+    val durationMillis = if (event is AcademicCelebration.Graduation) 5_200L else 4_200L
+    LaunchedEffect(event) {
+        delay(durationMillis)
+        onDismiss()
+    }
+
+    val transition = rememberInfiniteTransition(label = "academic celebration")
+    val pulse by transition.animateFloat(
+        initialValue = 0.92f,
+        targetValue = 1.08f,
+        animationSpec = infiniteRepeatable(
+            animation = tween(durationMillis = 650),
+            repeatMode = RepeatMode.Reverse
+        ),
+        label = "celebration pulse"
+    )
+    val sway by transition.animateFloat(
+        initialValue = -7f,
+        targetValue = 7f,
+        animationSpec = infiniteRepeatable(
+            animation = tween(durationMillis = 850),
+            repeatMode = RepeatMode.Reverse
+        ),
+        label = "celebration sway"
+    )
+    val rise by transition.animateFloat(
+        initialValue = 0f,
+        targetValue = 1f,
+        animationSpec = infiniteRepeatable(
+            animation = tween(durationMillis = 900),
+            repeatMode = RepeatMode.Reverse
+        ),
+        label = "year promotion rise"
+    )
+    val confettiFall by transition.animateFloat(
+        initialValue = 0f,
+        targetValue = 1f,
+        animationSpec = infiniteRepeatable(animation = tween(durationMillis = 1_800)),
+        label = "graduation confetti"
+    )
+
+    val emoji: String
+    val title: String
+    val message: String
+    val accent: Color
+    when (event) {
+        is AcademicCelebration.CourseSuccess -> {
+            emoji = "✅✨"
+            title = "مبروك النجاح بالمادة!"
+            message = "نجحت في مادة ${event.courseName}. خطوة جديدة أُنجزت بنجاح."
+            accent = Color(0xFF146C38)
+        }
+        is AcademicCelebration.YearPromotion -> {
+            emoji = "🚀⬆️"
+            title = "مبروك الانتقال للسنة ${celebrationYearName(event.year)}!"
+            message = "أنجزت متطلبات الترفع وبدأت مرحلة أكاديمية جديدة."
+            accent = Color(0xFF0B6A88)
+        }
+        is AcademicCelebration.Graduation -> {
+            emoji = "🎓🎉🏆"
+            title = "ألف مبروك التخرج!"
+            message = "أتممت جميع مقررات ${event.programName} بنجاح. تستحق هذا الإنجاز."
+            accent = Color(0xFF8A5A00)
         }
     }
 
-    CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Rtl) {
-        AcademicJourneyTheme {
-            if (showIntro) {
-                IntroVideoScreen(onFinished = { showIntro = false })
-            } else when (val s = screen) {
-                Screen.Home -> HomeScreen(
-                    onUniversities = { screen = Screen.Universities },
-                    onHighSchool = { screen = Screen.HighSchool },
-                    onStatistics = { screen = Screen.Statistics },
-                    onExportBackup = {
-                        val stamp = SimpleDateFormat("yyyyMMdd-HHmm", Locale.US).format(Date())
-                        createBackupLauncher.launch("AcademicJourney-backup-$stamp.json")
-                    },
-                    onImportBackup = {
-                        restoreBackupLauncher.launch(arrayOf("application/json", "text/plain"))
-                    },
-                    backupMessage = backupMessage
+    Dialog(
+        onDismissRequest = onDismiss,
+        properties = DialogProperties(usePlatformDefaultWidth = false)
+    ) {
+        Box(
+            modifier = Modifier
+                .fillMaxSize()
+                .background(Color.Black.copy(alpha = 0.42f)),
+            contentAlignment = Alignment.Center
+        ) {
+            if (event is AcademicCelebration.Graduation) {
+                GraduationConfetti(
+                    fall = confettiFall,
+                    modifier = Modifier.fillMaxSize()
                 )
-                Screen.Universities -> UniversitiesScreen(
-                    universities = universities,
-                    programs = programs,
-                    courses = courses,
-                    onBack = { screen = Screen.Home },
-                    onHome = { screen = Screen.Home },
-                    onUniversity = { screen = Screen.University(it) },
-                    onStatistics = { screen = Screen.Statistics }
-                )
-                Screen.HighSchool -> HighSchoolScreen(
-                    grades = highSchoolGrades,
-                    onBack = { screen = Screen.Home },
-                    onBranch = { screen = Screen.HighSchoolBranch(it) }
-                )
-                is Screen.HighSchoolBranch -> HighSchoolBranchScreen(
-                    branch = s.branch,
-                    grades = highSchoolGrades.filter { it.branch == s.branch },
-                    onBack = { screen = Screen.HighSchool },
-                    onSave = vm::saveHighSchoolGrade
-                )
-                Screen.Statistics -> StatisticsScreen(
-                    universities = universities,
-                    programs = programs,
-                    courses = courses,
-                    highSchoolGrades = highSchoolGrades,
-                    onHome = { screen = Screen.Home },
-                    onProgram = { screen = Screen.Program(it) },
-                    onHighSchool = { screen = Screen.HighSchool }
-                )
-                is Screen.University -> UniversityScreen(
-                    university = universities.firstOrNull { it.id == s.id },
-                    programs = programs.filter { it.universityId == s.id },
-                    courses = courses,
-                    onBack = { screen = Screen.Universities },
-                    onProgram = { screen = Screen.Program(it) }
-                )
-                is Screen.Program -> ProgramScreen(
-                    program = programs.firstOrNull { it.id == s.id },
-                    universityName = programs.firstOrNull { it.id == s.id }?.let { selectedProgram ->
-                        universities.firstOrNull { it.id == selectedProgram.universityId }?.name
-                    }.orEmpty(),
-                    courses = courses.filter { it.programId == s.id },
-                    onBack = {
-                        val p = programs.firstOrNull { it.id == s.id }
-                        screen = p?.let { Screen.University(it.universityId) } ?: Screen.Universities
-                    },
-                    onYear = { year -> screen = Screen.Year(s.id, year) },
-                    onCourse = { screen = Screen.Course(it) }
-                )
-                is Screen.Year -> YearScreen(
-                    program = programs.firstOrNull { it.id == s.programId },
-                    year = s.year,
-                    courses = courses.filter { it.programId == s.programId && it.academicYear == s.year },
-                    onBack = { screen = Screen.Program(s.programId) },
-                    onSemester = { semester -> screen = Screen.Semester(s.programId, s.year, semester) }
-                )
-                is Screen.Semester -> SemesterScreen(
-                    program = programs.firstOrNull { it.id == s.programId },
-                    year = s.year,
-                    semester = s.semester,
-                    courses = courses.filter { it.programId == s.programId && it.academicYear == s.year && it.semester == s.semester },
-                    onBack = { screen = Screen.Year(s.programId, s.year) },
-                    onCourse = { screen = Screen.Course(it) }
-                )
-                is Screen.Course -> {
-                    val course = courses.firstOrNull { it.id == s.id }
-                    val program = course?.let { c -> programs.firstOrNull { it.id == c.programId } }
-                    CourseScreen(
-                        course = course,
-                        program = program,
-                        universityName = program?.let { selectedProgram ->
-                            universities.firstOrNull { it.id == selectedProgram.universityId }?.name
-                        },
-                        onBack = {
-                            if (course != null) screen = Screen.Semester(course.programId, course.academicYear, course.semester)
-                            else screen = Screen.Home
-                        },
-                        onSave = vm::saveCourse
+            }
+            ElevatedCard(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 24.dp)
+                    .widthIn(max = 480.dp),
+                shape = RoundedCornerShape(28.dp)
+            ) {
+                Column(
+                    modifier = Modifier.padding(horizontal = 24.dp, vertical = 28.dp),
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    verticalArrangement = Arrangement.spacedBy(14.dp)
+                ) {
+                    Text(
+                        text = emoji,
+                        style = MaterialTheme.typography.displayLarge,
+                        modifier = Modifier.graphicsLayer {
+                            when (event) {
+                                is AcademicCelebration.CourseSuccess -> {
+                                    scaleX = pulse
+                                    scaleY = pulse
+                                    rotationZ = sway
+                                }
+                                is AcademicCelebration.YearPromotion -> {
+                                    translationY = -34f * rise
+                                    scaleX = 1f + rise * 0.05f
+                                    scaleY = 1f + rise * 0.05f
+                                }
+                                is AcademicCelebration.Graduation -> {
+                                    scaleX = pulse
+                                    scaleY = pulse
+                                    rotationZ = sway
+                                }
+                            }
+                        }
                     )
+                    Text(
+                        text = title,
+                        style = MaterialTheme.typography.headlineSmall,
+                        fontWeight = FontWeight.Bold,
+                        color = accent,
+                        textAlign = TextAlign.Center
+                    )
+                    Text(
+                        text = message,
+                        style = MaterialTheme.typography.bodyLarge,
+                        textAlign = TextAlign.Center
+                    )
+                    InteractiveButton(
+                        onClick = onDismiss,
+                        modifier = Modifier.fillMaxWidth().heightIn(min = 50.dp)
+                    ) {
+                        Text("رائع!", fontWeight = FontWeight.Bold)
+                    }
                 }
             }
         }
@@ -230,10 +401,48 @@ fun AcademicApp(vm: AcademicViewModel) {
 }
 
 @Composable
+private fun GraduationConfetti(fall: Float, modifier: Modifier = Modifier) {
+    val colors = listOf(
+        Color(0xFFFFC107),
+        Color(0xFF00A6A6),
+        Color(0xFFE64A73),
+        Color(0xFF6C63FF),
+        Color(0xFF4CAF50)
+    )
+    Canvas(modifier = modifier) {
+        repeat(44) { index ->
+            val x = (((index * 37) % 101) / 100f) * size.width
+            val start = (((index * 53) % 103) / 102f) * size.height
+            val y = (start + fall * size.height * 0.55f) % size.height
+            val color = colors[index % colors.size]
+            if (index % 2 == 0) {
+                drawCircle(color = color, radius = 4f + (index % 4), center = Offset(x, y))
+            } else {
+                drawRect(
+                    color = color,
+                    topLeft = Offset(x, y),
+                    size = Size(width = 7f + (index % 5), height = 12f + (index % 7))
+                )
+            }
+        }
+    }
+}
+
+private fun celebrationYearName(year: Int): String = when (year) {
+    1 -> "الأولى"
+    2 -> "الثانية"
+    3 -> "الثالثة"
+    4 -> "الرابعة"
+    5 -> "الخامسة"
+    else -> year.toString()
+}
+
+@Composable
 private fun IntroVideoScreen(onFinished: () -> Unit) {
     val context = LocalContext.current
     var finished by remember { mutableStateOf(false) }
     var mediaPlayer by remember { mutableStateOf<MediaPlayer?>(null) }
+    var videoView by remember { mutableStateOf<VideoView?>(null) }
     var musicMuted by rememberSaveable { mutableStateOf(false) }
     val finishOnce: () -> Unit = {
         if (!finished) {
@@ -243,14 +452,24 @@ private fun IntroVideoScreen(onFinished: () -> Unit) {
     }
 
     LaunchedEffect(Unit) {
-        delay(7_000)
+        // Completion normally closes the intro. This is only a safety timeout for damaged media.
+        delay(15_000)
         finishOnce()
+    }
+
+    DisposableEffect(Unit) {
+        onDispose {
+            videoView?.stopPlayback()
+            videoView = null
+            mediaPlayer = null
+        }
     }
 
     Box(Modifier.fillMaxSize().background(Color(0xFF101B2B))) {
         AndroidView(
             factory = { viewContext ->
                 VideoView(viewContext).apply {
+                    videoView = this
                     setVideoURI(Uri.parse("android.resource://${context.packageName}/${R.raw.app_intro}"))
                     setOnPreparedListener { player ->
                         mediaPlayer = player
@@ -326,6 +545,11 @@ private fun IntroFeaturePill(label: String) {
 
 @Composable
 private fun RootNavigationBar(homeSelected: Boolean, onHome: () -> Unit, onStatistics: () -> Unit) {
+    JourneyNavigation(if (homeSelected) "home" else "stats")
+}
+
+@Composable
+private fun LegacyRootNavigationBar(homeSelected: Boolean, onHome: () -> Unit, onStatistics: () -> Unit) {
     Column(horizontalAlignment = Alignment.CenterHorizontally) {
         NavigationBar {
             NavigationBarItem(
@@ -444,7 +668,7 @@ private fun BackupCard(
         Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
             Text("حماية البيانات", style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold)
             Text(
-                "ملف PDF مناسب للعرض والطباعة. أما ملف النسخة الاحتياطية JSON فيحفظ العلامات والملاحظات وأرقام المقررات ويمكن استعادته داخل التطبيق بعد التثبيت أو التحديث.",
+                "يمكن استيراد تقارير PDF الجديدة لاستعادة درجات الفرع وملاحظاته. نسخة JSON شاملة لكل البرامج والمواعيد والسجل والأرشيف. تظهر معاينة قبل تطبيق الاستعادة، وتبقى التقارير القديمة متاحة للعرض والطباعة.",
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant
             )
@@ -453,7 +677,7 @@ private fun BackupCard(
                     Text("تصدير نسخة احتياطية", fontWeight = FontWeight.Bold)
                 }
                 InteractiveOutlinedButton(onClick = onImportBackup, modifier = Modifier.weight(1f)) {
-                    Text("استعادة نسخة", fontWeight = FontWeight.Bold)
+                    Text("استيراد PDF أو JSON", fontWeight = FontWeight.Bold)
                 }
             }
             if (!message.isNullOrBlank()) {
@@ -630,6 +854,17 @@ private fun HighSchoolBranchScreen(
     val total = summary.totalGrade
     val maximum = summary.maximumGrade
     val excludedNames = grades.filterNot { it.includedInPercentage }.joinToString(" و") { it.subject }
+    var reportMessage by rememberSaveable(branch) { mutableStateOf<String?>(null) }
+    val exportReportLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.CreateDocument("application/pdf")
+    ) { uri ->
+        uri?.let {
+            reportMessage = "جارٍ إنشاء ملف PDF..."
+            ReportPrinter.exportHighSchoolReport(context, it, branchTitle, grades) { message ->
+                reportMessage = message
+            }
+        }
+    }
 
     Scaffold(
         topBar = {
@@ -672,10 +907,31 @@ private fun HighSchoolBranchScreen(
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
                         InteractiveButton(
-                            onClick = { ReportPrinter.printHighSchoolReport(context, branchTitle, grades) },
+                            onClick = {
+                                exportReportLauncher.launch(reportPdfFileName(branchTitle))
+                            },
                             modifier = Modifier.fillMaxWidth()
                         ) {
-                            Text("تصدير أو طباعة تقرير PDF", fontWeight = FontWeight.Bold)
+                            Text("تصدير التقرير PDF", fontWeight = FontWeight.Bold)
+                        }
+                        InteractiveOutlinedButton(
+                            onClick = {
+                                reportMessage = "جارٍ تجهيز نافذة الطباعة..."
+                                ReportPrinter.printHighSchoolReport(context, branchTitle, grades) { message ->
+                                    reportMessage = message
+                                }
+                            },
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Text("طباعة التقرير", fontWeight = FontWeight.Bold)
+                        }
+                        if (!reportMessage.isNullOrBlank()) {
+                            Text(
+                                reportMessage.orEmpty(),
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.primary,
+                                fontWeight = FontWeight.SemiBold
+                            )
                         }
                     }
                 }
@@ -843,7 +1099,7 @@ private fun UniversitiesScreen(
 private fun SummaryCard(label: String, value: String, modifier: Modifier = Modifier) {
     ElevatedCard(modifier) {
         Column(Modifier.padding(vertical = 12.dp, horizontal = 5.dp), horizontalAlignment = Alignment.CenterHorizontally) {
-            Text(value, style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Black, color = MaterialTheme.colorScheme.primary)
+            NumericMetricValue(value)
             Text(label, style = MaterialTheme.typography.labelSmall)
         }
     }
@@ -881,7 +1137,7 @@ private fun UniversityCard(university: UniversityEntity, programCount: Int, cour
 }
 
 @DrawableRes
-private fun universityLogo(name: String): Int = when {
+internal fun universityLogo(name: String): Int = when {
     "الافتراضية" in name -> R.drawable.logo_svu
     "الأندلس" in name -> R.drawable.logo_andalus
     "دمشق" in name -> R.drawable.logo_damascus
@@ -896,6 +1152,7 @@ private fun programImage(name: String): Int = when {
     "إدارة الأعمال" in name -> R.drawable.program_mba
     "علوم الحاسوب" in name -> R.drawable.program_cs
     name == "التاريخ" -> R.drawable.program_history
+    LatakiaTranslationCurriculum.isProgramme(name) -> R.drawable.course_language
     "الدولية والدبلوماسية" in name -> R.drawable.program_diplomacy
     "الهندسة الطبية" in name -> R.drawable.program_biomedical
     else -> R.drawable.program_mba
@@ -910,7 +1167,10 @@ private fun courseImage(course: CourseEntity, program: ProgramEntity): Int {
             R.drawable.course_math
         listOf("فيزياء", "الفيزياء", "ميكانيك", "ترموديناميك", "كهرومغناطيس").any { it in name } ->
             R.drawable.course_physics
-        listOf("اللغة", "إنكليز", "انكليز", "فرنسي", "مصطلحات").any { it in name } ->
+        listOf(
+            "اللغة", "إنكليز", "انكليز", "فرنسي", "مصطلحات", "ترجمة", "القواعد",
+            "الكتابة", "القراءة", "المعاجم", "الصوتيات", "الاستماع", "لغويات"
+        ).any { it in name } ->
             R.drawable.course_language
         listOf("إعلام", "صحافة", "اتصال", "إذاعة", "تلفزيون", "سينما", "تحرير").any { it in name } ->
             R.drawable.program_media
@@ -1008,7 +1268,7 @@ private fun UniversityScreen(
                     courseCount = pc.size,
                     gradedCount = graded.size,
                     passedCount = passed,
-                    average = GradeCalculator.average(pc, p),
+                    average = GradeCalculator.overallAverage(pc, p),
                     onClick = { onProgram(p.id) }
                 )
             }
@@ -1080,25 +1340,44 @@ private fun ProgramScreen(
     courses: List<CourseEntity>,
     onBack: () -> Unit,
     onYear: (Int) -> Unit,
-    onCourse: (Long) -> Unit
+    onCourse: (Long) -> Unit,
+    durationConfirmed: Boolean,
+    onTool: (String) -> Unit
 ) {
     if (program == null) return
     val context = LocalContext.current
     val years = courses.map { it.academicYear }.distinct().sorted()
-    val overallAverage = GradeCalculator.average(courses, program)
+    val overallAverage = GradeCalculator.overallAverage(courses, program)
     val passed = courses.count { GradeCalculator.calculate(it, program).isPassed == true }
     val failed = courses.count { GradeCalculator.calculate(it, program).isPassed == false }
-    val progress = if (courses.isEmpty()) 0f else (passed.toFloat() / courses.size.toFloat()).coerceIn(0f, 1f)
-    val standing = StudentStandingCalculator.calculate(universityName, program, courses)
-    var programFilter by remember(program.id) { mutableStateOf(CourseFilter.UNGRADED) }
+    val standing = StudentStandingCalculator.calculate(universityName, program, courses, durationConfirmed)
+    var programFilter by remember(program.id) { mutableStateOf(CourseFilter.ALL) }
+    var programSearch by remember(program.id) { mutableStateOf(TextFieldValue("")) }
+    var reportMessage by rememberSaveable(program.id) { mutableStateOf<String?>(null) }
+    val exportReportLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.CreateDocument("application/pdf")
+    ) { uri ->
+        uri?.let {
+            reportMessage = "جارٍ إنشاء ملف PDF..."
+            ReportPrinter.exportProgramReport(
+                context = context,
+                uri = it,
+                universityName = universityName,
+                program = program,
+                courses = courses, durationConfirmed = durationConfirmed
+            ) { message -> reportMessage = message }
+        }
+    }
     val statusCourses = courses.filter { c ->
         val result = GradeCalculator.calculate(c, program)
-        when (programFilter) {
+        val matchesSearch = CourseSearch.matches(c, programSearch.text)
+        val matchesFilter = when (programFilter) {
             CourseFilter.ALL -> true
             CourseFilter.PASSED -> result.isPassed == true
             CourseFilter.FAILED -> result.isPassed == false
             CourseFilter.UNGRADED -> result.isPassed == null
         }
+        matchesSearch && matchesFilter
     }
 
     Scaffold(topBar = { TopAppBar(title = { Text(program.name, fontWeight = FontWeight.Bold) }, navigationIcon = { BackButton(onBack) }) }) { padding ->
@@ -1137,11 +1416,18 @@ private fun ProgramScreen(
                         HorizontalDivider()
                         Text("حد النجاح: ${program.passingGrade.toInt()}/100", fontWeight = FontWeight.SemiBold)
                         Text(
+                            com.academicjourney.app.domain.GradeExplanation.average(courses, program),
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                        Text(
                             when (program.gradingScheme) {
                                 GradeCalculator.SVU_WEIGHTED ->
                                     "طريقة الحساب: ${program.assignmentWeight.toInt()}% وظيفة + ${program.examWeight.toInt()}% امتحان. كل كسر يُجبر إلى العدد الصحيح الأعلى."
                                 GradeCalculator.ANDALUS_SPLIT_PRACTICAL_THEORY ->
                                     "طريقة الحساب: أعمال الطالب + الامتحان العملي + النظري، والمجموع النهائي بين 0 و100، وكل كسر يُجبر للأعلى."
+                                GradeCalculator.SINGLE_FINAL_GRADE ->
+                                    "طريقة الحساب: درجة نهائية واحدة من 100، والنجاح من ${program.passingGrade.toInt()}، وكل كسر يُجبر للأعلى."
                                 else -> "طريقة الحساب: العملي + النظري، والمجموع النهائي بين 0 و100، وكل كسر يُجبر للأعلى."
                             },
                             style = MaterialTheme.typography.bodySmall,
@@ -1149,21 +1435,47 @@ private fun ProgramScreen(
                         )
                         InteractiveButton(
                             onClick = {
+                                exportReportLauncher.launch(reportPdfFileName(program.name))
+                            },
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Text("تصدير التقرير PDF", fontWeight = FontWeight.Bold)
+                        }
+                        InteractiveOutlinedButton(
+                            onClick = {
+                                reportMessage = "جارٍ تجهيز نافذة الطباعة..."
                                 ReportPrinter.printProgramReport(
                                     context = context,
                                     universityName = universityName,
                                     program = program,
-                                    courses = courses
-                                )
+                                    courses = courses, durationConfirmed = durationConfirmed
+                                ) { message -> reportMessage = message }
                             },
                             modifier = Modifier.fillMaxWidth()
                         ) {
-                            Text("تصدير أو طباعة PDF لهذا الفرع", fontWeight = FontWeight.Bold)
+                            Text("طباعة التقرير", fontWeight = FontWeight.Bold)
+                        }
+                        if (!reportMessage.isNullOrBlank()) {
+                            Text(
+                                reportMessage.orEmpty(),
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.primary,
+                                fontWeight = FontWeight.SemiBold
+                            )
                         }
                     }
                 }
             }
 
+            item(span = { GridItemSpan(maxLineSpan) }) { PearlCard {
+                JourneyHeading("أدوات برنامجي")
+                OutlinedButton({ onTool("simulator") }, Modifier.fillMaxWidth()) { Text("محاكاة المعدل المتوقع") }
+                OutlinedButton({ onTool("batch") }, Modifier.fillMaxWidth()) { Text("إدخال جماعي واستيراد Excel") }
+                OutlinedButton({ onTool("analysis") }, Modifier.fillMaxWidth()) { Text("تحليل أدائي عبر الفصول") }
+                if (program.name == FinancialTechnologyCurriculum.NAME) Button({ onTool("curriculum") }, Modifier.fillMaxWidth()) { Text("عرض استمارة البرنامج الأصلية") }
+                if (MastersAverage.isMba(program)) OutlinedButton({ onTool("mba") }, Modifier.fillMaxWidth()) { Text("وحدات MBA وشروط التخرج") }
+            } }
+            if (MastersAverage.applies(program)) item(span = { GridItemSpan(maxLineSpan) }) { MastersSummary(program, courses) }
             if (universityName.contains("الأندلس")) {
                 item(span = { GridItemSpan(maxLineSpan) }) {
                     AcademicNoticeCard(
@@ -1186,10 +1498,18 @@ private fun ProgramScreen(
                     )
                 }
             }
-            if (universityName.contains("دمشق")) {
+            if (DiplomacyCurriculum.isProgramme(program.name)) {
                 item(span = { GridItemSpan(maxLineSpan) }) {
                     AcademicNoticeCard(
-                        "جامعة دمشق: افتح أي مقرر لإضافة رقم المقرر أو تعديله، وسيظهر الرقم في البطاقة والبحث وتقرير PDF."
+                        "أرقام مقررات الدراسات الدولية والدبلوماسية (510–557) مثبتة تلقائيًا وفق ملف التسجيل 2025–2026، ولا تحتاج إلى إدخال يدوي."
+                    )
+                }
+            }
+            if (LatakiaTranslationCurriculum.isProgramme(program.name)) {
+                item(span = { GridItemSpan(maxLineSpan) }) {
+                    AcademicNoticeCard(
+                        "برنامج الترجمة في اللغة الإنكليزية: لكل مقرر حقل درجة نهائية واحد، " +
+                            "وحد النجاح 50/100. رُموز المقررات وتقسيم ف1 وف2 مثبتان وفق الجدول المرفق."
                     )
                 }
             }
@@ -1213,6 +1533,16 @@ private fun ProgramScreen(
                 SectionHeader("المواد حسب الحالة", "اعرض المواد على مستوى البرنامج بالكامل دون الحاجة لفتح كل فصل")
             }
             item(span = { GridItemSpan(maxLineSpan) }) {
+                OutlinedTextField(
+                    value = programSearch,
+                    onValueChange = { programSearch = it },
+                    modifier = Modifier.fillMaxWidth(),
+                    label = { Text("استعلام عن المادة بالاسم أو الرقم أو الرمز") },
+                    supportingText = { Text("يشمل البحث جميع سنوات البرنامج وفصوله.") },
+                    singleLine = true
+                )
+            }
+            item(span = { GridItemSpan(maxLineSpan) }) {
                 Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
                     Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                         FilterChip(selected = programFilter == CourseFilter.UNGRADED, onClick = { programFilter = CourseFilter.UNGRADED }, label = { Text("غير مُقيّمة") })
@@ -1223,7 +1553,9 @@ private fun ProgramScreen(
                 }
             }
             if (statusCourses.isEmpty()) {
-                item(span = { GridItemSpan(maxLineSpan) }) { EmptyState("لا توجد مواد ضمن الحالة المحددة.") }
+                item(span = { GridItemSpan(maxLineSpan) }) {
+                    EmptyState("لا توجد مواد مطابقة لعبارة البحث والحالة المحددة.")
+                }
             } else {
                 items(
                     items = statusCourses,
@@ -1231,6 +1563,7 @@ private fun ProgramScreen(
                     span = { GridItemSpan(maxLineSpan) }
                 ) { c ->
                     val result = GradeCalculator.calculate(c, program)
+                    val partial = PartialGradePreviewBuilder.forCourse(c, program)
                     InteractiveElevatedCard(onClick = { onCourse(c.id) }, modifier = Modifier.fillMaxWidth()) {
                         Row(Modifier.padding(14.dp), verticalAlignment = Alignment.CenterVertically) {
                             Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
@@ -1248,10 +1581,22 @@ private fun ProgramScreen(
                                     when {
                                         result.passedWithoutGrade -> "دون علامة"
                                         result.finalGrade != null -> formatGrade(result.finalGrade)
+                                        partial != null -> partialEnteredText(partial)
                                         else -> "—"
                                     },
-                                    style = MaterialTheme.typography.labelMedium
+                                    style = MaterialTheme.typography.labelMedium,
+                                    maxLines = 2,
+                                    overflow = TextOverflow.Ellipsis
                                 )
+                                if (partial != null) {
+                                    Text(
+                                        partial.missingNotice,
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        maxLines = 2,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                }
                                 if (c.creditHours != null) {
                                     Text("${c.creditHours} ساعات", style = MaterialTheme.typography.labelSmall)
                                 }
@@ -1390,7 +1735,11 @@ private fun SemesterImageCard(
                 )
                 Column(Modifier.align(Alignment.BottomStart).padding(12.dp)) {
                     Text(englishSemester(semester), style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Black, color = Color.White, maxLines = 1)
-                    Text("الفصل ${if (semester == 1) "الأول" else "الثاني"}", style = MaterialTheme.typography.bodyMedium, color = Color.White.copy(alpha = 0.9f))
+                    Text(
+                        "ف$semester • الفصل ${if (semester == 1) "الأول" else "الثاني"}",
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = Color.White.copy(alpha = 0.9f)
+                    )
                 }
             }
             Column(Modifier.padding(10.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
@@ -1422,7 +1771,7 @@ private fun SemesterScreen(program: ProgramEntity?, year: Int, semester: Int, co
 
     val visibleCourses = courses.filter { c ->
         val result = GradeCalculator.calculate(c, program)
-        val matchesSearch = search.text.isBlank() || c.name.contains(search.text, ignoreCase = true) || c.code.contains(search.text, ignoreCase = true)
+        val matchesSearch = CourseSearch.matches(c, search.text)
         val matchesFilter = when (filter) {
             CourseFilter.ALL -> true
             CourseFilter.PASSED -> result.isPassed == true
@@ -1495,6 +1844,7 @@ private fun SemesterScreen(program: ProgramEntity?, year: Int, semester: Int, co
             }
             items(visibleCourses, key = { it.id }) { c ->
                 val result = GradeCalculator.calculate(c, program)
+                val partial = PartialGradePreviewBuilder.forCourse(c, program)
                 InteractiveElevatedCard(onClick = { onCourse(c.id) }, modifier = Modifier.fillMaxWidth().heightIn(min = 264.dp)) {
                     Column {
                         Box(Modifier.fillMaxWidth().height(116.dp)) {
@@ -1543,11 +1893,20 @@ private fun SemesterScreen(program: ProgramEntity?, year: Int, semester: Int, co
                                 when {
                                     result.passedWithoutGrade -> "ناجح بالترفيع دون علامة"
                                     result.finalGrade != null -> "الدرجة: ${formatGrade(result.finalGrade)}/100"
+                                    partial != null -> partialEnteredText(partial)
                                     else -> "لم تُدخل الدرجة بعد"
                                 },
                                 fontWeight = FontWeight.SemiBold,
                                 style = MaterialTheme.typography.labelMedium
                             )
+                            if (partial != null) {
+                                Text(
+                                    partial.missingNotice,
+                                    style = MaterialTheme.typography.labelSmall,
+                                    fontWeight = FontWeight.SemiBold,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                            }
                             if (result.assistancePoints > 0) {
                                 Text(
                                     "تتضمن مساعدة +${result.assistancePoints}",
@@ -1569,17 +1928,15 @@ private fun SemesterScreen(program: ProgramEntity?, year: Int, semester: Int, co
 private fun CourseScreen(
     course: CourseEntity?,
     program: ProgramEntity?,
-    universityName: String?,
     onBack: () -> Unit,
     onSave: (CourseEntity) -> Unit
 ) {
     if (course == null || program == null) return
     val result = GradeCalculator.calculate(course, program)
-    val isDamascus = universityName?.contains("دمشق") == true
+    val partial = PartialGradePreviewBuilder.forCourse(course, program)
+    val isDiplomacy = DiplomacyCurriculum.isProgramme(program.name)
     var notes by remember(course.id, course.notes) { mutableStateOf(course.notes) }
     var noteSaved by remember(course.id, course.notes) { mutableStateOf(false) }
-    var courseNumber by remember(course.id, course.code) { mutableStateOf(course.code) }
-    var courseNumberSaved by remember(course.id) { mutableStateOf(false) }
 
     Scaffold(topBar = { TopAppBar(title = { Text("تفاصيل المادة", fontWeight = FontWeight.Bold) }, navigationIcon = { BackButton(onBack) }) }) { padding ->
         LazyColumn(
@@ -1598,19 +1955,46 @@ private fun CourseScreen(
                         HorizontalDivider()
                         Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
                             Column(Modifier.weight(1f)) {
-                                Text("النتيجة النهائية", style = MaterialTheme.typography.labelMedium)
                                 Text(
-                                    when {
-                                        result.passedWithoutGrade -> "ناجح دون علامة"
-                                        result.finalGrade != null -> "${formatGrade(result.finalGrade)}/100"
-                                        else -> "—"
-                                    },
-                                    style = MaterialTheme.typography.headlineMedium,
-                                    fontWeight = FontWeight.Bold,
-                                    color = if (result.passedWithoutGrade) Color(0xFF146C38) else MaterialTheme.colorScheme.primary
+                                    if (partial != null) "النتيجة الحالية (غير مكتملة)" else "النتيجة النهائية",
+                                    style = MaterialTheme.typography.labelMedium
                                 )
+                                if (partial != null) {
+                                    partial.entered.forEach { component ->
+                                        Text(
+                                            "${component.label}: ${formatGrade(component.value)}",
+                                            style = MaterialTheme.typography.titleMedium,
+                                            fontWeight = FontWeight.Bold,
+                                            color = MaterialTheme.colorScheme.primary
+                                        )
+                                    }
+                                } else {
+                                    Text(
+                                        when {
+                                            result.passedWithoutGrade -> "ناجح دون علامة"
+                                            result.finalGrade != null -> "${formatGrade(result.finalGrade)}/100"
+                                            else -> "—"
+                                        },
+                                        style = MaterialTheme.typography.headlineMedium,
+                                        fontWeight = FontWeight.Bold,
+                                        color = if (result.passedWithoutGrade) Color(0xFF146C38) else MaterialTheme.colorScheme.primary
+                                    )
+                                }
                             }
                             GradeStatus(result.isPassed, result.assistancePoints, result.passedWithoutGrade)
+                        }
+                        if (partial != null) {
+                            Text(
+                                partial.missingNotice,
+                                style = MaterialTheme.typography.bodyMedium,
+                                fontWeight = FontWeight.SemiBold,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                            Text(
+                                "لا تظهر حالة النجاح أو الرسوب حتى تكتمل جميع الدرجات المطلوبة.",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
                         }
                         if (result.rawGrade != null && result.roundedGrade != null && result.rawGrade != result.roundedGrade) {
                             Text(
@@ -1630,35 +2014,11 @@ private fun CourseScreen(
                     }
                 }
             }
-            if (isDamascus) {
+            if (isDiplomacy && course.code.isNotBlank()) {
                 item {
-                    ElevatedCard(Modifier.fillMaxWidth()) {
-                        Column(Modifier.padding(18.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                            Text("رقم المقرر", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
-                            Text(
-                                "يمكنك إضافة رقم مقرر جامعة دمشق أو تعديله، وسيظهر تحت اسم المادة وفي نتائج البحث.",
-                                style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant
-                            )
-                            OutlinedTextField(
-                                value = courseNumber,
-                                onValueChange = { courseNumber = it; courseNumberSaved = false },
-                                modifier = Modifier.fillMaxWidth(),
-                                label = { Text("رقم المقرر") },
-                                singleLine = true
-                            )
-                            InteractiveButton(
-                                onClick = {
-                                    onSave(course.copy(code = courseNumber.trim()))
-                                    courseNumberSaved = true
-                                },
-                                modifier = Modifier.fillMaxWidth()
-                            ) { Text("حفظ رقم المقرر") }
-                            if (courseNumberSaved) {
-                                Text("تم حفظ رقم المقرر.", color = MaterialTheme.colorScheme.primary, style = MaterialTheme.typography.bodySmall)
-                            }
-                        }
-                    }
+                    AcademicNoticeCard(
+                        "رقم المقرر ${course.code} مثبت تلقائيًا وفق منهاج الدراسات الدولية والدبلوماسية، ولا يحتاج إلى إدخال أو تعديل يدوي."
+                    )
                 }
             }
             item { GradeEntryCard(course, program, onSave) }
@@ -1756,7 +2116,7 @@ private fun StatisticsScreen(
                     gradedCount = grades.size,
                     passedCount = passed,
                     failedCount = failed,
-                    average = GradeCalculator.average(pc, p),
+                    average = GradeCalculator.overallAverage(pc, p),
                     onClick = { onProgram(p.id) }
                 )
             }
@@ -1904,12 +2264,34 @@ private fun SectionHeader(title: String, subtitle: String) {
 @Composable
 private fun MetricBox(label: String, value: String, modifier: Modifier = Modifier) {
     Surface(modifier = modifier, shape = MaterialTheme.shapes.medium, color = MaterialTheme.colorScheme.surfaceVariant) {
-        Column(Modifier.padding(10.dp), horizontalAlignment = Alignment.CenterHorizontally) {
-            Text(value, style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold)
+        Column(Modifier.padding(vertical = 10.dp, horizontal = 3.dp), horizontalAlignment = Alignment.CenterHorizontally) {
+            NumericMetricValue(value)
             Text(label, style = MaterialTheme.typography.labelSmall)
         }
     }
 }
+
+@Composable
+private fun NumericMetricValue(value: String) {
+    CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Ltr) {
+        Text(
+            text = value,
+            modifier = Modifier.fillMaxWidth(),
+            style = MaterialTheme.typography.titleMedium.copy(fontFeatureSettings = "tnum"),
+            fontWeight = FontWeight.Black,
+            color = MaterialTheme.colorScheme.primary,
+            textAlign = TextAlign.Center,
+            maxLines = 1,
+            softWrap = false,
+            overflow = TextOverflow.Clip
+        )
+    }
+}
+
+private fun partialEnteredText(partial: PartialGradePreview): String =
+    partial.entered.joinToString(" • ") { component ->
+        "${component.label}: ${formatGrade(component.value)}"
+    }
 
 @Composable
 private fun GradeStatus(status: Boolean?, assistancePoints: Int = 0, passedWithoutGrade: Boolean = false) {
@@ -1949,8 +2331,20 @@ private fun EmptyState(message: String) {
 }
 
 private fun formatGrade(value: Double): String = String.format(Locale.US, "%.2f", value)
+private fun reportPdfFileName(label: String): String {
+    val safeLabel = label
+        .replace(Regex("[\\\\/:*?\"<>|]+"), "-")
+        .replace(Regex("\\s+"), "-")
+        .trim('-')
+        .take(72)
+    val stamp = SimpleDateFormat("yyyyMMdd-HHmm", Locale.US).format(Date())
+    return "AcademicJourney-$safeLabel-$stamp.pdf"
+}
 private fun courseIdentifierLabel(program: ProgramEntity): String =
-    if (program.gradingScheme == GradeCalculator.SVU_WEIGHTED) "رمز المقرر" else "رقم المقرر"
+    if (!DiplomacyCurriculum.isProgramme(program.name) && (
+        program.gradingScheme == GradeCalculator.SVU_WEIGHTED ||
+        program.gradingScheme == GradeCalculator.SINGLE_FINAL_GRADE
+    )) "رمز المقرر" else "رقم المقرر"
 private fun arabicOrdinal(year: Int): String = when (year) { 1 -> "الأولى"; 2 -> "الثانية"; 3 -> "الثالثة"; 4 -> "الرابعة"; 5 -> "الخامسة"; else -> year.toString() }
 
 

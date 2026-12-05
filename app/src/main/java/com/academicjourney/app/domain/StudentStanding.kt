@@ -19,7 +19,8 @@ object StudentStandingCalculator {
     fun calculate(
         universityName: String,
         program: ProgramEntity,
-        courses: List<CourseEntity>
+        courses: List<CourseEntity>,
+        durationConfirmed:Boolean=false
     ): StudentStanding {
         val passedCourses = courses.filter { GradeCalculator.calculate(it, program).isPassed == true }
         val passedCount = passedCourses.size
@@ -27,6 +28,7 @@ object StudentStandingCalculator {
         val isHumanResources = program.name.contains("إدارة الموارد البشرية")
         val earnedHours = passedCourses.sumOf { it.creditHours ?: 0 }
 
+        if(graduated&&MastersAverage.isMba(program)&&!durationConfirmed)return standing(2,"نجح في جميع المقررات والمشروع. أكّد إنجاز الدراسة ضمن المدة القصوى المعتمدة لإظهار حالة التخرج.",passedCount,courses.size).copy(title="أكمل المتطلبات الأكاديمية")
         if (graduated) {
             return StudentStanding(
                 title = "متخرج",
