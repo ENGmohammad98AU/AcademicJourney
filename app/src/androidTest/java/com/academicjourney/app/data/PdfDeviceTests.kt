@@ -154,10 +154,11 @@ class PdfDeviceTests {
 
     @Test fun ftbaOriginalFormAndMastersReportRenderAndRestore() {
         val original=File(outputDir,"ftba-original.pdf"); context.assets.open("ftba-curriculum.pdf").use { input -> original.outputStream().use { input.copyTo(it) } }; assertRenderable(original,"ftba-original.png",true)
+        val svu = UniversityEntity(1, "الجامعة الافتراضية السورية")
         val p=ProgramEntity(2,1,"ماجستير علوم الحاسوب",degreeType="ماجستير",gradingScheme=GradeCalculator.SVU_WEIGHTED,assignmentWeight=40.0,examWeight=60.0,passingGrade=60.0)
         val cs=com.academicjourney.app.domain.MastersAverage.mcsCodes.mapIndexed { i, code -> CourseEntity(i+1L,2,code,code,academicYear=1,semester=1,assignmentGrade=80.0,examGrade=80.0) } + CourseEntity(16,2,"مشروع الماجستير","MPR",academicYear=2,semester=2,examGrade=100.0)
-        val pdf=AcademicReportPdf.program(context,"الجامعة الافتراضية السورية",p,cs)
-        val restored=AcademicBackupManager.plan(AcademicImportFile.decode(context,pdf).json,listOf(university),listOf(p),cs,emptyList())
+        val pdf=AcademicReportPdf.program(context,svu.name,p,cs)
+        val restored=AcademicBackupManager.plan(AcademicImportFile.decode(context,pdf).json,listOf(svu),listOf(p),cs,emptyList())
         assertEquals(cs,restored.courses); assertEquals(85.0,GradeCalculator.overallAverage(restored.courses,p)!!,.001)
         val file=File(outputDir,"mcs-restorable.pdf").apply { writeBytes(pdf) }; assertRenderable(file,"mcs-preview.png",true)
     }
