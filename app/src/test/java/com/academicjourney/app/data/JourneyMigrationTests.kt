@@ -40,7 +40,7 @@ class JourneyMigrationTests {
             db.version = 8
         }
         val db = Room.databaseBuilder(context, AcademicDatabase::class.java, name)
-            .addMigrations(AcademicDatabase.MIGRATION_8_9, AcademicDatabase.MIGRATION_9_10).allowMainThreadQueries().build()
+            .addMigrations(AcademicDatabase.MIGRATION_8_9, AcademicDatabase.MIGRATION_9_10, AcademicDatabase.MIGRATION_10_11).allowMainThreadQueries().build()
         try {
             val dao = db.academicDao()
             val c = dao.getCourse(3)!!
@@ -105,9 +105,23 @@ class JourneyMigrationTests {
             listOf(complete, partial, other).forEach { dao.insertCourse(it) }
             dao.insertHistory(listOf(history)); dao.saveEvent(event); dao.insertArchives(listOf(archive))
         } finally { initialDb.close() }
-        SQLiteDatabase.openDatabase(context.getDatabasePath(name).path, null, SQLiteDatabase.OPEN_READWRITE).use { it.version = 9 }
+        SQLiteDatabase.openDatabase(context.getDatabasePath(name).path, null, SQLiteDatabase.OPEN_READWRITE).use { db ->
+            listOf("CoursePlanEntity", "StudyLogEntity", "StudySettingsEntity", "ProgramStudyEntity").forEach { db.execSQL("DROP TABLE $it") }
+            db.execSQL("PRAGMA foreign_keys=OFF")
+            db.execSQL("CREATE TABLE ProgramV9 (id INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL, universityId INTEGER NOT NULL, name TEXT NOT NULL, degreeType TEXT NOT NULL, gradingScheme TEXT NOT NULL, assignmentWeight REAL NOT NULL, examWeight REAL NOT NULL, passingGrade REAL NOT NULL, FOREIGN KEY(universityId) REFERENCES UniversityEntity(id) ON UPDATE NO ACTION ON DELETE CASCADE)")
+            db.execSQL("INSERT INTO ProgramV9 SELECT id,universityId,name,degreeType,gradingScheme,assignmentWeight,examWeight,passingGrade FROM ProgramEntity")
+            db.execSQL("DROP TABLE ProgramEntity")
+            db.execSQL("ALTER TABLE ProgramV9 RENAME TO ProgramEntity")
+            db.execSQL("CREATE INDEX index_ProgramEntity_universityId ON ProgramEntity(universityId)")
+            db.execSQL("CREATE TABLE EventV9 (id TEXT NOT NULL PRIMARY KEY, courseId INTEGER NOT NULL, kind TEXT NOT NULL, title TEXT NOT NULL, place TEXT NOT NULL, startsAt INTEGER NOT NULL, reminderMinutes INTEGER, notifiedAt INTEGER, FOREIGN KEY(courseId) REFERENCES CourseEntity(id) ON UPDATE NO ACTION ON DELETE CASCADE)")
+            db.execSQL("INSERT INTO EventV9 SELECT id,courseId,kind,title,place,startsAt,reminderMinutes,notifiedAt FROM AcademicEventEntity")
+            db.execSQL("DROP TABLE AcademicEventEntity")
+            db.execSQL("ALTER TABLE EventV9 RENAME TO AcademicEventEntity")
+            db.execSQL("CREATE INDEX index_AcademicEventEntity_courseId ON AcademicEventEntity(courseId)")
+            db.version = 9
+        }
         val db = Room.databaseBuilder(context, AcademicDatabase::class.java, name)
-            .addMigrations(AcademicDatabase.MIGRATION_9_10).allowMainThreadQueries().build()
+            .addMigrations(AcademicDatabase.MIGRATION_9_10, AcademicDatabase.MIGRATION_10_11).allowMainThreadQueries().build()
         try {
             val dao = db.academicDao()
             val migrated = dao.getCourse(3)!!
@@ -139,7 +153,7 @@ class JourneyMigrationTests {
         try {
             AcademicBackupManager.write(context, Uri.fromFile(file), listOf(u), listOf(p), listOf(c, partial), emptyList(), history = listOf(h))
             val current = file.readText()
-            assertEquals(3, JSONObject(current).getInt("schemaVersion"))
+            assertEquals(4, JSONObject(current).getInt("schemaVersion"))
             assertNull(plan().courses.first { it.id == 3L }.directGrade)
             file.writeText(JSONObject(current).put("schemaVersion", 2).toString())
             val old = plan()
