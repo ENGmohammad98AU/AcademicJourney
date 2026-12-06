@@ -51,7 +51,6 @@ import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardType
-import androidx.compose.ui.text.input.TextFieldValue
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.LayoutDirection
@@ -73,10 +72,7 @@ import com.academicjourney.app.domain.AcademicCelebrationDetector
 import com.academicjourney.app.domain.MastersAverage
 import com.academicjourney.app.data.FinancialTechnologyCurriculum
 import com.academicjourney.app.domain.GradeCalculator
-import com.academicjourney.app.domain.CourseSearch
 import com.academicjourney.app.domain.HighSchoolCalculator
-import com.academicjourney.app.domain.PartialGradePreview
-import com.academicjourney.app.domain.PartialGradePreviewBuilder
 import com.academicjourney.app.domain.StudentStandingCalculator
 import kotlinx.coroutines.delay
 import java.text.SimpleDateFormat
@@ -97,8 +93,7 @@ private sealed interface Screen : java.io.Serializable {
     data object Statistics : Screen
     data class University(val id: Long) : Screen
     data class Program(val id: Long) : Screen
-    data class Year(val programId: Long, val year: Int) : Screen
-    data class Semester(val programId: Long, val year: Int, val semester: Int) : Screen
+    data class Summary(val id: Long) : Screen
     data class Course(val id: Long) : Screen
 }
 
@@ -123,6 +118,7 @@ fun AcademicApp(vm: AcademicViewModel, openCourse: Long = 0, openProgram: Long =
     val message by vm.message.collectAsState()
     var screen by rememberSaveable { mutableStateOf<Screen>(Screen.Home) }
     var eventBack by rememberSaveable { mutableStateOf<Screen>(Screen.More) }
+    var programBack by rememberSaveable { mutableStateOf<Screen>(Screen.Home) }
     val pageState = androidx.compose.runtime.saveable.rememberSaveableStateHolder()
     var showIntro by rememberSaveable { mutableStateOf(true) }
     var backupMessage by rememberSaveable { mutableStateOf<String?>(null) }
@@ -131,12 +127,14 @@ fun AcademicApp(vm: AcademicViewModel, openCourse: Long = 0, openProgram: Long =
 
     val navigate: (String) -> Unit = { screen = when (it) {
         "current" -> Screen.Current
+        "dates" -> { if (screen !is Screen.Dates) eventBack = screen; Screen.Dates() }
         "stats" -> Screen.Statistics
         "more" -> Screen.More
         else -> Screen.Home
     } }
     val selectProgram: (Long) -> Unit = {
         if (pinned == 0L) vm.pinProgram(it)
+        programBack = if (screen is Screen.University || screen == Screen.Statistics) screen else Screen.Home
         screen = Screen.Program(it)
     }
     val selectCourse: (Long) -> Unit = { vm.rememberCourse(it); screen = Screen.Course(it) }
@@ -178,16 +176,15 @@ fun AcademicApp(vm: AcademicViewModel, openCourse: Long = 0, openProgram: Long =
 
     fun back() {
         screen = when (val s = screen) {
-            Screen.Home, Screen.Current, Screen.More, Screen.Statistics, Screen.Universities, Screen.HighSchool -> Screen.Home
-            Screen.History, Screen.Archives -> Screen.More
+            Screen.Home, Screen.More, Screen.Statistics, Screen.Universities, Screen.HighSchool -> Screen.Home
+            Screen.Current, Screen.History, Screen.Archives -> Screen.More
             is Screen.Dates -> eventBack
-            is Screen.Tool -> if (s.programId > 0) Screen.Program(s.programId) else Screen.More
+            is Screen.Tool -> if (s.programId > 0) Screen.Summary(s.programId) else Screen.More
             is Screen.HighSchoolBranch -> Screen.HighSchool
             is Screen.University -> Screen.Home
-            is Screen.Program -> programs.firstOrNull { it.id == s.id }?.let { Screen.University(it.universityId) } ?: Screen.Home
-            is Screen.Year -> Screen.Program(s.programId)
-            is Screen.Semester -> Screen.Year(s.programId, s.year)
-            is Screen.Course -> courses.firstOrNull { it.id == s.id }?.let { Screen.Year(it.programId, it.academicYear) } ?: Screen.Home
+            is Screen.Program -> programBack
+            is Screen.Summary -> Screen.Program(s.id)
+            is Screen.Course -> Screen.Home
         }
     }
     BackHandler(enabled = screen !is Screen.Home && !showIntro) { back() }
@@ -226,14 +223,14 @@ fun AcademicApp(vm: AcademicViewModel, openCourse: Long = 0, openProgram: Long =
                             { screen = Screen.Home }, selectProgram, { screen = Screen.HighSchool })
                         is Screen.University -> UniversityScreen(universities.firstOrNull { it.id == s.id },
                             programs.filter { it.universityId == s.id }, courses, ::back, selectProgram)
-                        is Screen.Program -> ProgramScreen(programs.firstOrNull { it.id == s.id },
+                        is Screen.Program -> programs.firstOrNull { it.id == s.id }?.let { program ->
+                            ProgramMaterials(program, courses.filter { it.programId == s.id }, events, vm,
+                                ::back, save, schedule, { screen = Screen.Summary(s.id) })
+                        }
+                        is Screen.Summary -> ProgramSummary(programs.firstOrNull { it.id == s.id },
                             programs.firstOrNull { it.id == s.id }?.let { p -> universities.firstOrNull { it.id == p.universityId }?.name }.orEmpty(),
-                            courses.filter { it.programId == s.id }, ::back, { screen = Screen.Year(s.id, it) }, selectCourse,
+                            courses.filter { it.programId == s.id }, ::back,
                             programStates.firstOrNull { it.programId == s.id }?.durationConfirmed ?: false, { screen = Screen.Tool(it, s.id) })
-                        is Screen.Year -> ExpandableYearScreen(programs.firstOrNull { it.id == s.programId }, s.year,
-                            courses.filter { it.programId == s.programId && it.academicYear == s.year }, vm, ::back, save, schedule)
-                        is Screen.Semester -> ExpandableYearScreen(programs.firstOrNull { it.id == s.programId }, s.year,
-                            courses.filter { it.programId == s.programId && it.academicYear == s.year }, vm, ::back, save, schedule)
                         is Screen.Course -> {
                             val c = courses.firstOrNull { it.id == s.id }
                             val p = programs.firstOrNull { it.id == c?.programId }
@@ -1159,7 +1156,7 @@ private fun programImage(name: String): Int = when {
 }
 
 @DrawableRes
-private fun courseImage(course: CourseEntity, program: ProgramEntity): Int {
+internal fun courseImage(course: CourseEntity, program: ProgramEntity): Int {
     val name = course.name
     return when {
         "إدارة المؤسسات الإعلامية" in name -> R.drawable.course_media_management
@@ -1192,27 +1189,13 @@ private fun courseImage(course: CourseEntity, program: ProgramEntity): Int {
 }
 
 @DrawableRes
-private fun yearImage(year: Int): Int = when (year) {
+internal fun yearImage(year: Int): Int = when (year) {
     1 -> R.drawable.year_1
     2 -> R.drawable.year_2
     3 -> R.drawable.year_3
     4 -> R.drawable.year_4
     else -> R.drawable.year_5
 }
-
-@DrawableRes
-private fun semesterImage(semester: Int): Int = if (semester == 1) R.drawable.semester_1 else R.drawable.semester_2
-
-private fun englishYear(year: Int): String = when (year) {
-    1 -> "First year"
-    2 -> "Second year"
-    3 -> "Third year"
-    4 -> "Fourth year"
-    5 -> "Fifth year"
-    else -> "Year $year"
-}
-
-private fun englishSemester(semester: Int): String = if (semester == 1) "First semester" else "Second semester"
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -1232,32 +1215,25 @@ private fun UniversityScreen(
             horizontalArrangement = Arrangement.spacedBy(10.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp)
         ) {
-            university?.let { u ->
-                item(span = { GridItemSpan(maxLineSpan) }) {
-                    ElevatedCard(Modifier.fillMaxWidth()) {
-                        Image(
-                            painter = painterResource(universityLogo(u.name)),
-                            contentDescription = "شعار ${u.name}",
-                            modifier = Modifier.fillMaxWidth().height(160.dp).padding(16.dp),
-                            contentScale = ContentScale.Fit
-                        )
-                    }
-                }
-            }
             item(span = { GridItemSpan(maxLineSpan) }) {
                 val programIds = visiblePrograms.map { it.id }.toSet()
                 val universityCourses = courses.filter { it.programId in programIds }
                 val passed = universityCourses.count { c -> visiblePrograms.firstOrNull { it.id == c.programId }?.let { GradeCalculator.calculate(c, it).isPassed == true } == true }
                 ElevatedCard(Modifier.fillMaxWidth()) {
-                    Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                        Text("التقدم في الجامعة", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
-                        AcademicProgressBar(passed = passed, total = universityCourses.size)
-                        Text("متبقي للإنجاز: ${universityCourses.size - passed} مادة", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    Row(Modifier.padding(12.dp), verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                        university?.let { u ->
+                            Image(painterResource(universityLogo(u.name)), "شعار ${u.name}", Modifier.size(54.dp))
+                        }
+                        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                            Text("التقدم في الجامعة", fontWeight = FontWeight.Bold)
+                            AcademicProgressBar(passed = passed, total = universityCourses.size)
+                        }
                     }
                 }
             }
             item(span = { GridItemSpan(maxLineSpan) }) {
-                SectionHeader("البرامج", "اختر البرنامج لعرض سنواته وفصوله ومقرراته")
+                Text("اختر البرنامج", fontWeight = FontWeight.Bold)
             }
             items(visiblePrograms, key = { it.name }) { p ->
                 val pc = courses.filter { it.programId == p.id }
@@ -1334,25 +1310,20 @@ private fun ProgramImageCard(
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-private fun ProgramScreen(
+private fun ProgramSummary(
     program: ProgramEntity?,
     universityName: String,
     courses: List<CourseEntity>,
     onBack: () -> Unit,
-    onYear: (Int) -> Unit,
-    onCourse: (Long) -> Unit,
     durationConfirmed: Boolean,
     onTool: (String) -> Unit
 ) {
     if (program == null) return
     val context = LocalContext.current
-    val years = courses.map { it.academicYear }.distinct().sorted()
     val overallAverage = GradeCalculator.overallAverage(courses, program)
     val passed = courses.count { GradeCalculator.calculate(it, program).isPassed == true }
     val failed = courses.count { GradeCalculator.calculate(it, program).isPassed == false }
     val standing = StudentStandingCalculator.calculate(universityName, program, courses, durationConfirmed)
-    var programFilter by remember(program.id) { mutableStateOf(CourseFilter.ALL) }
-    var programSearch by remember(program.id) { mutableStateOf(TextFieldValue("")) }
     var reportMessage by rememberSaveable(program.id) { mutableStateOf<String?>(null) }
     val exportReportLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.CreateDocument("application/pdf")
@@ -1368,18 +1339,6 @@ private fun ProgramScreen(
             ) { message -> reportMessage = message }
         }
     }
-    val statusCourses = courses.filter { c ->
-        val result = GradeCalculator.calculate(c, program)
-        val matchesSearch = CourseSearch.matches(c, programSearch.text)
-        val matchesFilter = when (programFilter) {
-            CourseFilter.ALL -> true
-            CourseFilter.PASSED -> result.isPassed == true
-            CourseFilter.FAILED -> result.isPassed == false
-            CourseFilter.UNGRADED -> result.isPassed == null
-        }
-        matchesSearch && matchesFilter
-    }
-
     Scaffold(topBar = { TopAppBar(title = { Text(program.name, fontWeight = FontWeight.Bold) }, navigationIcon = { BackButton(onBack) }) }) { padding ->
         LazyVerticalGrid(
             columns = GridCells.Fixed(2),
@@ -1514,532 +1473,6 @@ private fun ProgramScreen(
                 }
             }
 
-            item(span = { GridItemSpan(maxLineSpan) }) {
-                SectionHeader("السنوات الدراسية", "اختر السنة لعرض الفصل الأول والفصل الثاني")
-            }
-            items(years, key = { it }) { year ->
-                val yearCourses = courses.filter { it.academicYear == year }
-                val yearPassed = yearCourses.count { GradeCalculator.calculate(it, program).isPassed == true }
-                AcademicYearCard(
-                    year = year,
-                    courseCount = yearCourses.size,
-                    passedCount = yearPassed,
-                    average = GradeCalculator.average(yearCourses, program),
-                    onClick = { onYear(year) }
-                )
-            }
-
-            item(span = { GridItemSpan(maxLineSpan) }) {
-                SectionHeader("المواد حسب الحالة", "اعرض المواد على مستوى البرنامج بالكامل دون الحاجة لفتح كل فصل")
-            }
-            item(span = { GridItemSpan(maxLineSpan) }) {
-                OutlinedTextField(
-                    value = programSearch,
-                    onValueChange = { programSearch = it },
-                    modifier = Modifier.fillMaxWidth(),
-                    label = { Text("استعلام عن المادة بالاسم أو الرقم أو الرمز") },
-                    supportingText = { Text("يشمل البحث جميع سنوات البرنامج وفصوله.") },
-                    singleLine = true
-                )
-            }
-            item(span = { GridItemSpan(maxLineSpan) }) {
-                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                        FilterChip(selected = programFilter == CourseFilter.UNGRADED, onClick = { programFilter = CourseFilter.UNGRADED }, label = { Text("غير مُقيّمة") })
-                        FilterChip(selected = programFilter == CourseFilter.FAILED, onClick = { programFilter = CourseFilter.FAILED }, label = { Text("راسبة") })
-                        FilterChip(selected = programFilter == CourseFilter.PASSED, onClick = { programFilter = CourseFilter.PASSED }, label = { Text("ناجحة") })
-                    }
-                    FilterChip(selected = programFilter == CourseFilter.ALL, onClick = { programFilter = CourseFilter.ALL }, label = { Text("كل المواد") })
-                }
-            }
-            if (statusCourses.isEmpty()) {
-                item(span = { GridItemSpan(maxLineSpan) }) {
-                    EmptyState("لا توجد مواد مطابقة لعبارة البحث والحالة المحددة.")
-                }
-            } else {
-                items(
-                    items = statusCourses,
-                    key = { "program-status-${it.id}" },
-                    span = { GridItemSpan(maxLineSpan) }
-                ) { c ->
-                    val result = GradeCalculator.calculate(c, program)
-                    val partial = PartialGradePreviewBuilder.forCourse(c, program)
-                    InteractiveElevatedCard(onClick = { onCourse(c.id) }, modifier = Modifier.fillMaxWidth()) {
-                        Row(Modifier.padding(14.dp), verticalAlignment = Alignment.CenterVertically) {
-                            Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
-                                Text(c.name, fontWeight = FontWeight.Bold)
-                                Text(
-                                    "السنة ${arabicOrdinal(c.academicYear)} • الفصل ${if (c.semester == 1) "الأول" else "الثاني"}" +
-                                        if (c.code.isNotBlank()) " • ${courseIdentifierLabel(program)}: ${c.code}" else "",
-                                    style = MaterialTheme.typography.bodySmall,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                                )
-                            }
-                            Column(horizontalAlignment = Alignment.End, verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                                GradeStatus(result.isPassed, result.assistancePoints, result.passedWithoutGrade)
-                                Text(
-                                    when {
-                                        result.passedWithoutGrade -> "دون علامة"
-                                        result.finalGrade != null -> formatGrade(result.finalGrade)
-                                        partial != null -> partialEnteredText(partial)
-                                        else -> "—"
-                                    },
-                                    style = MaterialTheme.typography.labelMedium,
-                                    maxLines = 2,
-                                    overflow = TextOverflow.Ellipsis
-                                )
-                                if (partial != null) {
-                                    Text(
-                                        partial.missingNotice,
-                                        style = MaterialTheme.typography.labelSmall,
-                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                        maxLines = 2,
-                                        overflow = TextOverflow.Ellipsis
-                                    )
-                                }
-                                if (c.creditHours != null) {
-                                    Text("${c.creditHours} ساعات", style = MaterialTheme.typography.labelSmall)
-                                }
-                            }
-                        }
-                    }
-                }
-            }
-
-        }
-    }
-}
-
-@Composable
-private fun AcademicYearCard(
-    year: Int,
-    courseCount: Int,
-    passedCount: Int,
-    average: Double?,
-    onClick: () -> Unit
-) {
-    InteractiveElevatedCard(onClick = onClick, modifier = Modifier.fillMaxWidth()) {
-        Column {
-            Box(Modifier.fillMaxWidth().height(150.dp)) {
-                Image(
-                    painter = painterResource(yearImage(year)),
-                    contentDescription = "${englishYear(year)} - السنة ${arabicOrdinal(year)}",
-                    modifier = Modifier.fillMaxSize(),
-                    contentScale = ContentScale.Crop
-                )
-                Box(
-                    Modifier.fillMaxSize().background(
-                        Brush.verticalGradient(listOf(Color.Transparent, Color(0xDC172235)), startY = 35f)
-                    )
-                )
-                Column(Modifier.align(Alignment.BottomStart).padding(12.dp)) {
-                    Text(englishYear(year), style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Black, color = Color.White)
-                    Text("السنة ${arabicOrdinal(year)}", style = MaterialTheme.typography.bodyMedium, color = Color.White.copy(alpha = 0.9f))
-                }
-            }
-            Column(Modifier.padding(10.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                Text("$courseCount مقرر • $passedCount ناجح", style = MaterialTheme.typography.bodySmall, maxLines = 1)
-                Row(Modifier.fillMaxWidth()) {
-                    Text("المعدل", modifier = Modifier.weight(1f), style = MaterialTheme.typography.labelSmall)
-                    Text(average?.let(::formatGrade) ?: "—", style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.Bold, color = MaterialTheme.colorScheme.primary)
-                }
-                LinearProgressIndicator(
-                    progress = { if (courseCount == 0) 0f else (passedCount.toFloat() / courseCount).coerceIn(0f, 1f) },
-                    modifier = Modifier.fillMaxWidth()
-                )
-            }
-        }
-    }
-}
-
-@OptIn(ExperimentalMaterial3Api::class)
-@Composable
-private fun YearScreen(
-    program: ProgramEntity?,
-    year: Int,
-    courses: List<CourseEntity>,
-    onBack: () -> Unit,
-    onSemester: (Int) -> Unit
-) {
-    if (program == null) return
-    val passed = courses.count { GradeCalculator.calculate(it, program).isPassed == true }
-    val failed = courses.count { GradeCalculator.calculate(it, program).isPassed == false }
-
-    Scaffold(
-        topBar = {
-            TopAppBar(
-                title = { Text("السنة ${arabicOrdinal(year)}", fontWeight = FontWeight.Bold) },
-                navigationIcon = { BackButton(onBack) }
-            )
-        }
-    ) { padding ->
-        LazyVerticalGrid(
-            columns = GridCells.Fixed(2),
-            modifier = Modifier.fillMaxSize().padding(padding).padding(horizontal = 12.dp),
-            horizontalArrangement = Arrangement.spacedBy(10.dp),
-            verticalArrangement = Arrangement.spacedBy(12.dp),
-            contentPadding = PaddingValues(vertical = 16.dp)
-        ) {
-            item(span = { GridItemSpan(maxLineSpan) }) {
-                ElevatedCard(Modifier.fillMaxWidth()) {
-                    Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(9.dp)) {
-                        Text(program.name, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
-                        Text(englishYear(year), style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.Black, color = MaterialTheme.colorScheme.primary)
-                        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                            MetricBox("المعدل", GradeCalculator.average(courses, program)?.let(::formatGrade) ?: "—", Modifier.weight(1f))
-                            MetricBox("ناجح", passed.toString(), Modifier.weight(1f))
-                            MetricBox("راسب", failed.toString(), Modifier.weight(1f))
-                            MetricBox("متبقي", (courses.size - passed).toString(), Modifier.weight(1f))
-                        }
-                        AcademicProgressBar(passed = passed, total = courses.size)
-                    }
-                }
-            }
-            item(span = { GridItemSpan(maxLineSpan) }) { SectionHeader("الفصول الدراسية", "اختر الفصل لعرض مقرراته ودرجاته") }
-            items(listOf(1, 2), key = { it }) { semester ->
-                val semesterCourses = courses.filter { it.semester == semester }
-                SemesterImageCard(
-                    program = program,
-                    semester = semester,
-                    courses = semesterCourses,
-                    onClick = { onSemester(semester) }
-                )
-            }
-        }
-    }
-}
-
-@Composable
-private fun SemesterImageCard(
-    program: ProgramEntity,
-    semester: Int,
-    courses: List<CourseEntity>,
-    onClick: () -> Unit
-) {
-    val average = GradeCalculator.semesterAverage(courses, program)
-    val graded = courses.count { GradeCalculator.calculate(it, program).finalGrade != null }
-    val passed = courses.count { GradeCalculator.calculate(it, program).isPassed == true }
-    InteractiveElevatedCard(onClick = onClick, modifier = Modifier.fillMaxWidth()) {
-        Column {
-            Box(Modifier.fillMaxWidth().height(150.dp)) {
-                Image(
-                    painter = painterResource(semesterImage(semester)),
-                    contentDescription = englishSemester(semester),
-                    modifier = Modifier.fillMaxSize(),
-                    contentScale = ContentScale.Crop
-                )
-                Box(
-                    Modifier.fillMaxSize().background(
-                        Brush.verticalGradient(listOf(Color.Transparent, Color(0xDF172235)), startY = 35f)
-                    )
-                )
-                Column(Modifier.align(Alignment.BottomStart).padding(12.dp)) {
-                    Text(englishSemester(semester), style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Black, color = Color.White, maxLines = 1)
-                    Text(
-                        "ف$semester • الفصل ${if (semester == 1) "الأول" else "الثاني"}",
-                        style = MaterialTheme.typography.bodyMedium,
-                        color = Color.White.copy(alpha = 0.9f)
-                    )
-                }
-            }
-            Column(Modifier.padding(10.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                Text("${courses.size} مقرر • $graded مُقيّم", style = MaterialTheme.typography.bodySmall, maxLines = 1)
-                Row(Modifier.fillMaxWidth()) {
-                    Text("$passed ناجح", modifier = Modifier.weight(1f), style = MaterialTheme.typography.labelSmall)
-                    Text(average?.let(::formatGrade) ?: "—", style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.Bold, color = MaterialTheme.colorScheme.primary)
-                }
-                LinearProgressIndicator(
-                    progress = { if (courses.isEmpty()) 0f else passed.toFloat() / courses.size.toFloat() },
-                    modifier = Modifier.fillMaxWidth()
-                )
-            }
-        }
-    }
-}
-
-private enum class CourseFilter { ALL, PASSED, FAILED, UNGRADED }
-
-@OptIn(ExperimentalMaterial3Api::class)
-@Composable
-private fun SemesterScreen(program: ProgramEntity?, year: Int, semester: Int, courses: List<CourseEntity>, onBack: () -> Unit, onCourse: (Long) -> Unit) {
-    if (program == null) return
-    val avg = GradeCalculator.semesterAverage(courses, program)
-    val passed = courses.count { GradeCalculator.calculate(it, program).isPassed == true }
-    val failed = courses.count { GradeCalculator.calculate(it, program).isPassed == false }
-    var search by remember { mutableStateOf(TextFieldValue("")) }
-    var filter by remember { mutableStateOf(CourseFilter.ALL) }
-
-    val visibleCourses = courses.filter { c ->
-        val result = GradeCalculator.calculate(c, program)
-        val matchesSearch = CourseSearch.matches(c, search.text)
-        val matchesFilter = when (filter) {
-            CourseFilter.ALL -> true
-            CourseFilter.PASSED -> result.isPassed == true
-            CourseFilter.FAILED -> result.isPassed == false
-            CourseFilter.UNGRADED -> result.isPassed == null
-        }
-        matchesSearch && matchesFilter
-    }
-
-    Scaffold(topBar = { TopAppBar(title = { Text("السنة ${arabicOrdinal(year)} • الفصل ${if (semester == 1) "الأول" else "الثاني"}", fontWeight = FontWeight.Bold) }, navigationIcon = { BackButton(onBack) }) }) { padding ->
-        LazyVerticalGrid(
-            columns = GridCells.Fixed(2),
-            modifier = Modifier.fillMaxSize().padding(padding).imePadding().padding(horizontal = 12.dp),
-            horizontalArrangement = Arrangement.spacedBy(10.dp),
-            verticalArrangement = Arrangement.spacedBy(10.dp),
-            contentPadding = PaddingValues(top = 16.dp, bottom = 96.dp)
-        ) {
-            item(span = { GridItemSpan(maxLineSpan) }) {
-                ElevatedCard(Modifier.fillMaxWidth()) {
-                    Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                            Column(Modifier.weight(1f)) {
-                                Text("معدل الفصل", fontWeight = FontWeight.Bold)
-                                Text("يُحسب من المواد التي أُدخلت درجاتها", style = MaterialTheme.typography.bodySmall)
-                            }
-                            Text(avg?.let(::formatGrade) ?: "—", style = MaterialTheme.typography.headlineMedium, fontWeight = FontWeight.Bold, color = MaterialTheme.colorScheme.primary)
-                        }
-                        Text("ناجح: $passed • راسب: $failed • غير مُقيّم: ${courses.size - passed - failed}", style = MaterialTheme.typography.bodySmall)
-                        AcademicProgressBar(passed = passed, total = courses.size)
-                    }
-                }
-            }
-            if (program.gradingScheme == GradeCalculator.SVU_WEIGHTED) {
-                item(span = { GridItemSpan(maxLineSpan) }) {
-                    Surface(
-                        color = MaterialTheme.colorScheme.primaryContainer,
-                        shape = MaterialTheme.shapes.medium,
-                        modifier = Modifier.fillMaxWidth()
-                    ) {
-                        Text(
-                            "تنويه: الأحرف والرموز الإنجليزية الظاهرة تحت اسم المادة هي رمز المقرر.",
-                            modifier = Modifier.padding(14.dp),
-                            style = MaterialTheme.typography.bodyMedium,
-                            fontWeight = FontWeight.SemiBold
-                        )
-                    }
-                }
-            }
-            item(span = { GridItemSpan(maxLineSpan) }) {
-                OutlinedTextField(
-                    value = search,
-                    onValueChange = { search = it },
-                    modifier = Modifier.fillMaxWidth(),
-                    label = { Text("البحث باسم المادة أو رمز/رقم المقرر") },
-                    singleLine = true
-                )
-            }
-            item(span = { GridItemSpan(maxLineSpan) }) {
-                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                        FilterChip(selected = filter == CourseFilter.ALL, onClick = { filter = CourseFilter.ALL }, label = { Text("الكل") })
-                        FilterChip(selected = filter == CourseFilter.PASSED, onClick = { filter = CourseFilter.PASSED }, label = { Text("ناجح") })
-                        FilterChip(selected = filter == CourseFilter.FAILED, onClick = { filter = CourseFilter.FAILED }, label = { Text("راسب") })
-                    }
-                    FilterChip(selected = filter == CourseFilter.UNGRADED, onClick = { filter = CourseFilter.UNGRADED }, label = { Text("غير مُقيّم") })
-                }
-            }
-            if (visibleCourses.isEmpty()) {
-                item(span = { GridItemSpan(maxLineSpan) }) { EmptyState("لا توجد مواد مطابقة للبحث أو الفلتر الحالي.") }
-            }
-            items(visibleCourses, key = { it.id }) { c ->
-                val result = GradeCalculator.calculate(c, program)
-                val partial = PartialGradePreviewBuilder.forCourse(c, program)
-                InteractiveElevatedCard(onClick = { onCourse(c.id) }, modifier = Modifier.fillMaxWidth().heightIn(min = 264.dp)) {
-                    Column {
-                        Box(Modifier.fillMaxWidth().height(116.dp)) {
-                            Image(
-                                painter = painterResource(courseImage(c, program)),
-                                contentDescription = "صورة مقرر ${c.name}",
-                                modifier = Modifier.fillMaxSize(),
-                                contentScale = ContentScale.Crop
-                            )
-                            Box(
-                                Modifier.fillMaxSize().background(
-                                    Brush.verticalGradient(listOf(Color.Transparent, Color(0xC9172235)), startY = 35f)
-                                )
-                            )
-                            Box(Modifier.align(Alignment.TopEnd).padding(7.dp)) {
-                                GradeStatus(result.isPassed, result.assistancePoints, result.passedWithoutGrade)
-                            }
-                        }
-                        Column(Modifier.padding(10.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                            Text(
-                                c.name,
-                                fontWeight = FontWeight.Bold,
-                                style = MaterialTheme.typography.titleSmall,
-                                maxLines = 3,
-                                overflow = TextOverflow.Ellipsis
-                            )
-                            if (c.code.isNotBlank()) {
-                                Text(
-                                    "${courseIdentifierLabel(program)}: ${c.code}",
-                                    style = MaterialTheme.typography.labelSmall,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis
-                                )
-                            }
-                            if (c.creditHours != null) {
-                                Text(
-                                    "عدد الساعات: ${c.creditHours}",
-                                    style = MaterialTheme.typography.labelSmall,
-                                    fontWeight = FontWeight.SemiBold,
-                                    color = MaterialTheme.colorScheme.primary
-                                )
-                            }
-                            HorizontalDivider()
-                            Text(
-                                when {
-                                    result.passedWithoutGrade -> "ناجح بالترفيع دون علامة"
-                                    result.finalGrade != null -> "الدرجة: ${formatGrade(result.finalGrade)}/100"
-                                    partial != null -> partialEnteredText(partial)
-                                    else -> "لم تُدخل الدرجة بعد"
-                                },
-                                fontWeight = FontWeight.SemiBold,
-                                style = MaterialTheme.typography.labelMedium
-                            )
-                            if (partial != null) {
-                                Text(
-                                    partial.missingNotice,
-                                    style = MaterialTheme.typography.labelSmall,
-                                    fontWeight = FontWeight.SemiBold,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                                )
-                            }
-                            if (result.assistancePoints > 0) {
-                                Text(
-                                    "تتضمن مساعدة +${result.assistancePoints}",
-                                    style = MaterialTheme.typography.labelSmall,
-                                    fontWeight = FontWeight.Bold,
-                                    color = Color(0xFF146C38)
-                                )
-                            }
-                        }
-                    }
-                }
-            }
-        }
-    }
-}
-
-@OptIn(ExperimentalMaterial3Api::class)
-@Composable
-private fun CourseScreen(
-    course: CourseEntity?,
-    program: ProgramEntity?,
-    onBack: () -> Unit,
-    onSave: (CourseEntity) -> Unit
-) {
-    if (course == null || program == null) return
-    val result = GradeCalculator.calculate(course, program)
-    val partial = PartialGradePreviewBuilder.forCourse(course, program)
-    val isDiplomacy = DiplomacyCurriculum.isProgramme(program.name)
-    var notes by remember(course.id, course.notes) { mutableStateOf(course.notes) }
-    var noteSaved by remember(course.id, course.notes) { mutableStateOf(false) }
-
-    Scaffold(topBar = { TopAppBar(title = { Text("تفاصيل المادة", fontWeight = FontWeight.Bold) }, navigationIcon = { BackButton(onBack) }) }) { padding ->
-        LazyColumn(
-            modifier = Modifier.fillMaxSize().padding(padding).imePadding().padding(horizontal = 16.dp),
-            verticalArrangement = Arrangement.spacedBy(12.dp),
-            contentPadding = PaddingValues(top = 16.dp, bottom = 112.dp)
-        ) {
-            item {
-                ElevatedCard(Modifier.fillMaxWidth()) {
-                    Column(Modifier.padding(18.dp), verticalArrangement = Arrangement.spacedBy(7.dp)) {
-                        Text(course.name, style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.Bold)
-                        if (course.code.isNotBlank()) Text("${courseIdentifierLabel(program)}: ${course.code}")
-                        if (course.language.isNotBlank()) Text("اللغة: ${course.language}")
-                        if (course.creditHours != null) Text("عدد الساعات: ${course.creditHours} ساعات", fontWeight = FontWeight.SemiBold)
-                        Text("السنة ${arabicOrdinal(course.academicYear)} • الفصل ${if (course.semester == 1) "الأول" else "الثاني"}")
-                        HorizontalDivider()
-                        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                            Column(Modifier.weight(1f)) {
-                                Text(
-                                    if (partial != null) "النتيجة الحالية (غير مكتملة)" else "النتيجة النهائية",
-                                    style = MaterialTheme.typography.labelMedium
-                                )
-                                if (partial != null) {
-                                    partial.entered.forEach { component ->
-                                        Text(
-                                            "${component.label}: ${formatGrade(component.value)}",
-                                            style = MaterialTheme.typography.titleMedium,
-                                            fontWeight = FontWeight.Bold,
-                                            color = MaterialTheme.colorScheme.primary
-                                        )
-                                    }
-                                } else {
-                                    Text(
-                                        when {
-                                            result.passedWithoutGrade -> "ناجح دون علامة"
-                                            result.finalGrade != null -> "${formatGrade(result.finalGrade)}/100"
-                                            else -> "—"
-                                        },
-                                        style = MaterialTheme.typography.headlineMedium,
-                                        fontWeight = FontWeight.Bold,
-                                        color = if (result.passedWithoutGrade) Color(0xFF146C38) else MaterialTheme.colorScheme.primary
-                                    )
-                                }
-                            }
-                            GradeStatus(result.isPassed, result.assistancePoints, result.passedWithoutGrade)
-                        }
-                        if (partial != null) {
-                            Text(
-                                partial.missingNotice,
-                                style = MaterialTheme.typography.bodyMedium,
-                                fontWeight = FontWeight.SemiBold,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant
-                            )
-                            Text(
-                                "لا تظهر حالة النجاح أو الرسوب حتى تكتمل جميع الدرجات المطلوبة.",
-                                style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant
-                            )
-                        }
-                        if (result.rawGrade != null && result.roundedGrade != null && result.rawGrade != result.roundedGrade) {
-                            Text(
-                                "المحصلة قبل الجبر: ${formatGrade(result.rawGrade)} • بعد جبر الكسر: ${formatGrade(result.roundedGrade)}",
-                                style = MaterialTheme.typography.bodySmall
-                            )
-                        }
-                        if (result.assistancePoints > 0) {
-                            Text(
-                                "تم منح مساعدة +${result.assistancePoints} للوصول إلى حد النجاح.",
-                                color = Color(0xFF146C38),
-                                fontWeight = FontWeight.Bold,
-                                style = MaterialTheme.typography.bodyMedium
-                            )
-                        }
-                        Text("حد النجاح: ${program.passingGrade.toInt()}/100", style = MaterialTheme.typography.bodySmall)
-                    }
-                }
-            }
-            if (isDiplomacy && course.code.isNotBlank()) {
-                item {
-                    AcademicNoticeCard(
-                        "رقم المقرر ${course.code} مثبت تلقائيًا وفق منهاج الدراسات الدولية والدبلوماسية، ولا يحتاج إلى إدخال أو تعديل يدوي."
-                    )
-                }
-            }
-            item { GradeEntryCard(course, program, onSave) }
-            item {
-                ElevatedCard(Modifier.fillMaxWidth()) {
-                    Column(Modifier.padding(18.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                        Text("ملاحظاتي", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
-                        OutlinedTextField(
-                            value = notes,
-                            onValueChange = { notes = it; noteSaved = false },
-                            modifier = Modifier.fillMaxWidth().heightIn(min = 120.dp),
-                            placeholder = { Text("أضف أي ملاحظة عن المادة، الامتحان أو الدراسة...") }
-                        )
-                        InteractiveButton(
-                            onClick = { onSave(course.copy(notes = notes)); noteSaved = true },
-                            modifier = Modifier.fillMaxWidth()
-                        ) { Text("حفظ الملاحظة") }
-                        if (noteSaved) Text("تم حفظ الملاحظة.", color = MaterialTheme.colorScheme.primary, style = MaterialTheme.typography.bodySmall)
-                    }
-                }
-            }
         }
     }
 }
@@ -2288,41 +1721,6 @@ private fun NumericMetricValue(value: String) {
     }
 }
 
-private fun partialEnteredText(partial: PartialGradePreview): String =
-    partial.entered.joinToString(" • ") { component ->
-        "${component.label}: ${formatGrade(component.value)}"
-    }
-
-@Composable
-private fun GradeStatus(status: Boolean?, assistancePoints: Int = 0, passedWithoutGrade: Boolean = false) {
-    val text = when {
-        status == true && passedWithoutGrade -> "ناجح دون علامة"
-        status == true && assistancePoints > 0 -> "ناجح • مساعدة +$assistancePoints"
-        status == true -> "ناجح"
-        status == false -> "راسب"
-        else -> "غير مُقيّم"
-    }
-    val container = when (status) {
-        true -> Color(0xFFDDF7E6)
-        false -> Color(0xFFFFE3E1)
-        null -> MaterialTheme.colorScheme.surfaceVariant
-    }
-    val content = when (status) {
-        true -> Color(0xFF146C38)
-        false -> Color(0xFFB3261E)
-        null -> MaterialTheme.colorScheme.onSurfaceVariant
-    }
-    Surface(color = container, shape = RoundedCornerShape(50)) {
-        Text(
-            text,
-            modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp),
-            style = MaterialTheme.typography.labelMedium,
-            fontWeight = FontWeight.Bold,
-            color = content
-        )
-    }
-}
-
 @Composable
 private fun EmptyState(message: String) {
     Surface(color = MaterialTheme.colorScheme.surfaceVariant, shape = MaterialTheme.shapes.medium, modifier = Modifier.fillMaxWidth()) {
@@ -2340,12 +1738,7 @@ private fun reportPdfFileName(label: String): String {
     val stamp = SimpleDateFormat("yyyyMMdd-HHmm", Locale.US).format(Date())
     return "AcademicJourney-$safeLabel-$stamp.pdf"
 }
-private fun courseIdentifierLabel(program: ProgramEntity): String =
-    if (!DiplomacyCurriculum.isProgramme(program.name) && (
-        program.gradingScheme == GradeCalculator.SVU_WEIGHTED ||
-        program.gradingScheme == GradeCalculator.SINGLE_FINAL_GRADE
-    )) "رمز المقرر" else "رقم المقرر"
-private fun arabicOrdinal(year: Int): String = when (year) { 1 -> "الأولى"; 2 -> "الثانية"; 3 -> "الثالثة"; 4 -> "الرابعة"; 5 -> "الخامسة"; else -> year.toString() }
+internal fun arabicOrdinal(year: Int): String = when (year) { 1 -> "الأولى"; 2 -> "الثانية"; 3 -> "الثالثة"; 4 -> "الرابعة"; 5 -> "الخامسة"; else -> year.toString() }
 
 
 @Composable
