@@ -158,19 +158,9 @@ fun GradeEntryCard(course: CourseEntity, program: ProgramEntity, actionLabel: St
     val hasExisting = existingFirst != null || existingSecond != null || existingThird != null || partialPreview != null
 
     ElevatedCard(Modifier.fillMaxWidth()) {
-        Column(Modifier.padding(18.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-            Text("إدخال الدرجات", style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold)
-            Text(
-                when {
-                    project -> "أدخل درجة المشروع النهائية مباشرةً في حقل واحد بين 0 و100."
-                    direct -> "أدخل الدرجة النهائية للمقرر في حقل واحد؛ النجاح يبدأ من ${program.passingGrade.toInt()}/100."
-                    andalus -> "يمكن حفظ كل درجة منفردة؛ تظهر القيم المدخلة فورًا مع توضيح الدرجات الناقصة."
-                    svu -> "يمكن حفظ الوظيفة أو الامتحان منفردًا؛ تظهر الدرجة المدخلة فورًا والنتيجة النهائية بعد اكتمالهما."
-                    else -> "يمكن حفظ العملي دون النظري؛ تظهر درجة العملي فورًا مع تنبيه بأن النظري لم يُدخل بعد."
-                },
-                style = MaterialTheme.typography.bodyMedium
-            )
-
+        Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            Text(if (singleField) "الدرجة من 100" else "يمكن حفظ كل درجة على حدة",
+                style = MaterialTheme.typography.labelLarge)
             GradeInputField(
                 value = first,
                 onValueChange = { first = it; error = null; saved = false },
@@ -191,38 +181,6 @@ fun GradeEntryCard(course: CourseEntity, program: ProgramEntity, actionLabel: St
                 )
             }
 
-            Surface(
-                color = MaterialTheme.colorScheme.primaryContainer,
-                shape = MaterialTheme.shapes.medium,
-                modifier = Modifier.fillMaxWidth()
-            ) {
-                Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                    Text("قاعدة الحساب", fontWeight = FontWeight.SemiBold)
-                    Text(
-                        when {
-                            project -> "درجة المشروع هي الدرجة النهائية للمقرر، وتُدخل مباشرةً من 0 إلى 100."
-                            direct -> "درجة المقرر النهائية تُدخل مباشرةً في حقل واحد بين 0 و100."
-                            andalus -> "المجموع العملي = أعمال الطالب + الامتحان العملي. النتيجة النهائية = المجموع العملي + النظري، وبين 0 و100."
-                            svu -> "${program.assignmentWeight.toInt()}% وظيفة + ${program.examWeight.toInt()}% امتحان. كل خانة بين 0 و100."
-                            else -> "النتيجة النهائية = العملي + النظري، ويجب أن تكون بين 0 و100."
-                        },
-                        style = MaterialTheme.typography.bodySmall
-                    )
-                    Text(
-                        "أي كسر في المحصلة يُجبر إلى العدد الصحيح الأعلى؛ مثال: 76.1 تصبح 77.",
-                        style = MaterialTheme.typography.bodySmall,
-                        fontWeight = FontWeight.SemiBold
-                    )
-                    if (GradeCalculator.maximumAssistance(program) > 0) {
-                        Text(
-                            "تُضاف تلقائيًا درجة أو درجتا مساعدة فقط عندما تكفيان للوصول إلى حد النجاح، ويظهر ذلك بوضوح في النتيجة والتقرير.",
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.primary
-                        )
-                    }
-                }
-            }
-
             if (andalus && firstNumber != null && secondNumber != null && gradeFieldError(first).isNullOrEmpty() && gradeFieldError(second).isNullOrEmpty()) {
                 Text(
                     "المجموع العملي: ${formatEntryGrade(firstNumber + secondNumber)}/100",
@@ -233,6 +191,73 @@ fun GradeEntryCard(course: CourseEntity, program: ProgramEntity, actionLabel: St
 
             validation?.let {
                 Text(it, color = MaterialTheme.colorScheme.error, fontWeight = FontWeight.SemiBold)
+            }
+
+            error?.let { Text(it, color = MaterialTheme.colorScheme.error, fontWeight = FontWeight.SemiBold) }
+            if (saved) {
+                Text(
+                    if (entryComplete) {
+                        if (singleField) "تم حفظ الدرجة النهائية بنجاح." else "تم حفظ الدرجات بنجاح."
+                    } else {
+                        "تم حفظ الدرجة المتاحة؛ يمكنك إكمال بقية الدرجات لاحقًا."
+                    },
+                    color = MaterialTheme.colorScheme.primary,
+                    fontWeight = FontWeight.SemiBold
+                )
+            }
+
+            InteractiveButton(
+                onClick = {
+                    if (hasInvalidField) {
+                        error = "يجب أن تكون كل درجة بين 0 و100."
+                    } else if (!hasAnyInput) {
+                        error = "أدخل درجة واحدة على الأقل، أو استخدم زر مسح الدرجات المحفوظة."
+                    } else if (validation != null) {
+                        error = validation
+                    } else {
+                        onSave(
+                            when {
+                                project -> ProjectGradePolicy.withProjectGrade(course, firstNumber)
+                                direct -> course.copy(directGrade = firstNumber)
+                                andalus -> course.copy(
+                                    studentWorkGrade = firstNumber,
+                                    practicalExamGrade = secondNumber,
+                                    practicalGrade = if (firstNumber != null && secondNumber != null) {
+                                        firstNumber + secondNumber
+                                    } else {
+                                        null
+                                    },
+                                    theoryGrade = thirdNumber
+                                )
+                                svu -> course.copy(
+                                    assignmentGrade = firstNumber,
+                                    examGrade = secondNumber
+                                )
+                                else -> course.copy(
+                                    practicalGrade = firstNumber,
+                                    theoryGrade = secondNumber
+                                )
+                            }
+                        )
+                        error = null
+                        // Success is reported by the ViewModel only after the database commit.
+                        saved = false
+                    }
+                },
+                modifier = Modifier.fillMaxWidth().heightIn(min = 50.dp)
+            ) {
+                Text(
+                    when {
+                        actionLabel != null -> actionLabel
+                        project && hasExisting -> "تحديث درجة المشروع"
+                        project -> "حفظ درجة المشروع"
+                        direct && hasExisting -> "تحديث الدرجة النهائية"
+                        direct -> "حفظ الدرجة النهائية"
+                        hasExisting -> "تحديث الدرجات المتاحة"
+                        else -> "حفظ الدرجات المتاحة"
+                    },
+                    fontWeight = FontWeight.Bold
+                )
             }
 
             partialPreview?.let { partial ->
@@ -318,71 +343,40 @@ fun GradeEntryCard(course: CourseEntity, program: ProgramEntity, actionLabel: St
                 }
             }
 
-            error?.let { Text(it, color = MaterialTheme.colorScheme.error, fontWeight = FontWeight.SemiBold) }
-            if (saved) {
-                Text(
-                    if (entryComplete) {
-                        if (singleField) "تم حفظ الدرجة النهائية بنجاح." else "تم حفظ الدرجات بنجاح."
-                    } else {
-                        "تم حفظ الدرجة المتاحة؛ يمكنك إكمال بقية الدرجات لاحقًا."
-                    },
-                    color = MaterialTheme.colorScheme.primary,
-                    fontWeight = FontWeight.SemiBold
-                )
+            var showRule by rememberSaveable(course.id) { mutableStateOf(false) }
+            InteractiveTextButton(onClick = { showRule = !showRule }) {
+                Text(if (showRule) "إخفاء قاعدة الحساب" else "عرض قاعدة الحساب")
             }
-
-            InteractiveButton(
-                onClick = {
-                    if (hasInvalidField) {
-                        error = "يجب أن تكون كل درجة بين 0 و100."
-                    } else if (!hasAnyInput) {
-                        error = "أدخل درجة واحدة على الأقل، أو استخدم زر مسح الدرجات المحفوظة."
-                    } else if (validation != null) {
-                        error = validation
-                    } else {
-                        onSave(
-                            when {
-                                project -> ProjectGradePolicy.withProjectGrade(course, firstNumber)
-                                direct -> course.copy(directGrade = firstNumber)
-                                andalus -> course.copy(
-                                    studentWorkGrade = firstNumber,
-                                    practicalExamGrade = secondNumber,
-                                    practicalGrade = if (firstNumber != null && secondNumber != null) {
-                                        firstNumber + secondNumber
-                                    } else {
-                                        null
-                                    },
-                                    theoryGrade = thirdNumber
-                                )
-                                svu -> course.copy(
-                                    assignmentGrade = firstNumber,
-                                    examGrade = secondNumber
-                                )
-                                else -> course.copy(
-                                    practicalGrade = firstNumber,
-                                    theoryGrade = secondNumber
-                                )
-                            }
-                        )
-                        error = null
-                        // Success is reported by the ViewModel only after the database commit.
-                        saved = false
-                    }
-                },
-                modifier = Modifier.fillMaxWidth().heightIn(min = 50.dp)
+            if (showRule) Surface(
+                color = MaterialTheme.colorScheme.primaryContainer,
+                shape = MaterialTheme.shapes.medium,
+                modifier = Modifier.fillMaxWidth()
             ) {
-                Text(
-                    when {
-                        actionLabel != null -> actionLabel
-                        project && hasExisting -> "تحديث درجة المشروع"
-                        project -> "حفظ درجة المشروع"
-                        direct && hasExisting -> "تحديث الدرجة النهائية"
-                        direct -> "حفظ الدرجة النهائية"
-                        hasExisting -> "تحديث الدرجات المتاحة"
-                        else -> "حفظ الدرجات المتاحة"
-                    },
-                    fontWeight = FontWeight.Bold
-                )
+                Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                    Text("قاعدة الحساب", fontWeight = FontWeight.SemiBold)
+                    Text(
+                        when {
+                            project -> "درجة المشروع هي الدرجة النهائية للمقرر، وتُدخل مباشرةً من 0 إلى 100."
+                            direct -> "درجة المقرر النهائية تُدخل مباشرةً في حقل واحد بين 0 و100."
+                            andalus -> "المجموع العملي = أعمال الطالب + الامتحان العملي. النتيجة النهائية = المجموع العملي + النظري، وبين 0 و100."
+                            svu -> "${program.assignmentWeight.toInt()}% وظيفة + ${program.examWeight.toInt()}% امتحان. كل خانة بين 0 و100."
+                            else -> "النتيجة النهائية = العملي + النظري، ويجب أن تكون بين 0 و100."
+                        },
+                        style = MaterialTheme.typography.bodySmall
+                    )
+                    Text(
+                        "أي كسر في المحصلة يُجبر إلى العدد الصحيح الأعلى؛ مثال: 76.1 تصبح 77.",
+                        style = MaterialTheme.typography.bodySmall,
+                        fontWeight = FontWeight.SemiBold
+                    )
+                    if (GradeCalculator.maximumAssistance(program) > 0) {
+                        Text(
+                            "تُضاف تلقائيًا درجة أو درجتا مساعدة فقط عندما تكفيان للوصول إلى حد النجاح، ويظهر ذلك بوضوح في النتيجة والتقرير.",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.primary
+                        )
+                    }
+                }
             }
 
             if (hasExisting) {
