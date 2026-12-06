@@ -28,6 +28,7 @@ import androidx.compose.ui.semantics.*
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
+import androidx.core.content.edit
 import com.academicjourney.app.data.*
 import com.academicjourney.app.domain.*
 
@@ -84,7 +85,7 @@ internal fun ProgramMaterials(program: ProgramEntity, courses: List<CourseEntity
         year = y
         semester = s
         choosing = false
-        prefs.edit().putInt("year:$id", y).putInt("semester:$id", s).apply()
+        prefs.edit { putInt("year:$id", y); putInt("semester:$id", s) }
     }
     fun closeDetails() {
         focus.clearFocus()
@@ -131,7 +132,7 @@ internal fun ProgramMaterials(program: ProgramEntity, courses: List<CourseEntity
                             filter = it; expanded = null; focus.clearFocus()
                         }
                         if (searching) {
-                            Text("كل سنوات البرنامج • ${filter.label} • ${displayed.size} مادة",
+                            Text("كل سنوات البرنامج • ${filter.label} • النتائج: ${displayed.size}",
                                 style = MaterialTheme.typography.bodySmall)
                         } else if (!showYears) {
                             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -140,7 +141,7 @@ internal fun ProgramMaterials(program: ProgramEntity, courses: List<CourseEntity
                                         label = { Text(termTitle(s), Modifier.fillMaxWidth(), textAlign = TextAlign.Center) })
                                 }
                             }
-                            Text("السنة ${arabicOrdinal(year)} • ${term.size} مواد • معدل الفصل ${GradeExplanation.number(GradeCalculator.average(term, program))}",
+                            Text("السنة ${arabicOrdinal(year)} • المواد: ${term.size} • معدل الفصل: ${GradeExplanation.number(GradeCalculator.average(term, program))}",
                                 style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.Bold)
                         }
                     }

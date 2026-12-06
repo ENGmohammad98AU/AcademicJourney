@@ -33,7 +33,9 @@ import java.util.Calendar
 import java.util.Date
 import java.util.UUID
 
-fun journeyDate(millis: Long): String = DateFormat.getDateTimeInstance(DateFormat.MEDIUM, DateFormat.SHORT).format(Date(millis))
+private val journeyLocale = java.util.Locale.forLanguageTag("ar-SY")
+
+fun journeyDate(millis: Long): String = DateFormat.getDateTimeInstance(DateFormat.MEDIUM, DateFormat.SHORT, journeyLocale).format(Date(millis))
 
 @Composable
 fun JourneyMoreScreen(vm: AcademicViewModel, programs: List<ProgramEntity>, universities: List<UniversityEntity>,
@@ -208,7 +210,7 @@ internal fun EventEditor(event: AcademicEventEntity?, initialCourse: Long?, cour
                         }) {
                             Icon(Icons.Rounded.Event, null)
                             Spacer(Modifier.width(8.dp))
-                            Text("التاريخ: " + DateFormat.getDateInstance(DateFormat.MEDIUM).format(Date(startsAt)))
+                            Text("التاريخ: " + DateFormat.getDateInstance(DateFormat.MEDIUM, journeyLocale).format(Date(startsAt)))
                         }
                     }
                     item {
@@ -220,7 +222,7 @@ internal fun EventEditor(event: AcademicEventEntity?, initialCourse: Long?, cour
                         }) {
                             Icon(Icons.Rounded.Schedule, null)
                             Spacer(Modifier.width(8.dp))
-                            Text("الساعة: " + DateFormat.getTimeInstance(DateFormat.SHORT).format(Date(startsAt)))
+                            Text("الساعة: " + DateFormat.getTimeInstance(DateFormat.SHORT, journeyLocale).format(Date(startsAt)))
                         }
                     }
                     item {

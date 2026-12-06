@@ -100,7 +100,7 @@ fun JourneyDashboard(universities: List<UniversityEntity>, programs: List<Progra
                     row.forEach { u -> PearlCard(Modifier.weight(1f), onClick = { onUniversity(u.id) }) {
                         Image(painterResource(universityLogo(u.name)), "شعار ${u.name}", modifier = Modifier.size(44.dp))
                         Text(u.name, fontWeight = FontWeight.Bold, minLines = 2)
-                        Text("${programs.count { it.universityId == u.id }} برامج", style = MaterialTheme.typography.bodySmall)
+                        Text("البرامج: ${programs.count { it.universityId == u.id }}", style = MaterialTheme.typography.bodySmall)
                     } }
                     if (row.size == 1) Spacer(Modifier.weight(1f))
                 }
@@ -147,7 +147,7 @@ internal fun CourseResult(c: CourseEntity, p: ProgramEntity) {
     Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
         Text(when {
             r.passedWithoutGrade -> "ناجح دون علامة"
-            r.finalGrade != null -> "${GradeExplanation.number(r.finalGrade)} / 100 • ${if (r.isPassed == true) "ناجح" else "راسب"}" +
+            r.finalGrade != null -> "\u2066${GradeExplanation.number(r.finalGrade)}/100\u2069 • ${if (r.isPassed == true) "ناجح" else "راسب"}" +
                 if (r.assistancePoints > 0) " • مساعدة +${r.assistancePoints}" else ""
             partial != null -> partial.entered.joinToString(" • ") { "${it.label}: ${GradeExplanation.number(it.value)}" }
             else -> "لم تُدخل الدرجات"
