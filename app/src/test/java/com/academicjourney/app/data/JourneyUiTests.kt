@@ -23,6 +23,7 @@ import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
 import org.robolectric.annotation.GraphicsMode
 import java.io.File
+import kotlinx.coroutines.runBlocking
 
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [34], qualifiers = "w393dp-h852dp-xxhdpi")
@@ -67,18 +68,119 @@ class JourneyUiTests {
                 }
             }
         }
-        listOf("الرئيسية", "فصلي الحالي", "الإحصائيات", "المزيد").forEach { compose.onNodeWithText(it).assertExists() }
+        listOf("الرئيسية", "مواعيدي", "الإحصائيات", "المزيد").forEach { compose.onNodeWithText(it).assertExists() }
         compose.onNodeWithText(p.name).assertExists()
+        capture(rootView, "dashboard")
+    }
+
+    private fun capture(rootView: View, name: String) {
         // Robolectric has no hardware frame producer for Compose's forceRedraw/PixelCopy.
         // Draw the real measured Android view with native Skia, as ShadowPixelCopy does.
         compose.runOnIdle {
             assertTrue(rootView.width > 0 && rootView.height > 0)
             val image = Bitmap.createBitmap(rootView.width, rootView.height, Bitmap.Config.ARGB_8888)
             rootView.draw(Canvas(image))
-            val file = File("build/reports/journey-ui/dashboard.png")
+            val file = File("build/reports/journey-ui/$name.png")
             file.parentFile!!.mkdirs()
             file.outputStream().use { image.compress(Bitmap.CompressFormat.PNG, 100, it) }
         }
+    }
+
+    @Test fun programsRememberDifferentTermsAndSearchAcrossYears() {
+        val vm = AcademicViewModel(ApplicationProvider.getApplicationContext<Application>())
+        val second = c.copy(id = 4, name = "الإحصاء", code = "ST202", academicYear = 2, semester = 2)
+        val other = p.copy(id = 5, name = "برنامج آخر")
+        var program by mutableStateOf(p)
+        compose.setContent {
+            AcademicJourneyTheme {
+                key(program.id) {
+                    val courses = if (program == p) listOf(c, second) else listOf(c.copy(id = 6, programId = other.id))
+                    ProgramMaterials(program, courses, emptyList(), vm, {}, {}, {}, {})
+                }
+            }
+        }
+        compose.onNodeWithContentDescription("السنة الثانية، الفصل الثاني").performClick()
+        compose.onNodeWithText(second.name).assertIsDisplayed()
+        compose.onNode(hasSetTextAction()).performTextInput("١٠١")
+        compose.onNodeWithText(c.name).assertIsDisplayed()
+        compose.onNodeWithContentDescription("مسح البحث والتصفية").performClick()
+        compose.onNodeWithText(second.name).assertIsDisplayed()
+        compose.runOnIdle { program = other }
+        compose.onNodeWithText("اختر السنة").assertIsDisplayed()
+        compose.onNodeWithText("السنة الأولى").performClick()
+        compose.runOnIdle { program = p }
+        compose.onNodeWithText(second.name).assertIsDisplayed()
+        compose.onNodeWithText(c.name).assertDoesNotExist()
+        compose.runOnIdle { program = other }
+        compose.onNodeWithText(c.name).assertIsDisplayed()
+    }
+
+    @Test fun scheduleAndEditFromClosedTileWithoutChangingGradesOrOtherCourses() {
+        val app = ApplicationProvider.getApplicationContext<Application>()
+        val vm = AcademicViewModel(app)
+        val dao = AcademicDatabase.get(app).academicDao()
+        val program = p.copy(name = "الهندسة الطبية")
+        val first = c.copy(name = "الرياضيات الهندسية")
+        val neighbor = c.copy(id = 4, code = "102", name = "الفيزياء الطبية", theoryGrade = 58.0)
+        val courses = listOf(first, neighbor)
+        runBlocking {
+            dao.insertUniversity(UniversityEntity(1, "جامعة الاختبار"))
+            dao.insertProgram(program)
+            courses.forEach { dao.insertCourse(it) }
+        }
+        lateinit var rootView: View
+        compose.setContent {
+            val view = LocalView.current
+            SideEffect { rootView = view.rootView }
+            CompositionLocalProvider(androidx.compose.ui.platform.LocalLayoutDirection provides androidx.compose.ui.unit.LayoutDirection.Rtl) {
+                AcademicJourneyTheme {
+                    val events by vm.events.collectAsState()
+                    ProgramMaterials(program, courses, events, vm, {}, {}, {}, {})
+                }
+            }
+        }
+        compose.onNodeWithText("السنة الأولى").performClick()
+        val a = compose.onNodeWithText(first.name).fetchSemanticsNode().boundsInRoot
+        val b = compose.onNodeWithText(neighbor.name).fetchSemanticsNode().boundsInRoot
+        assertTrue(a.left > b.left && a.top == b.top)
+        compose.onNodeWithText("لم يتم إدخال درجة النظري بعد.").assertIsDisplayed()
+        compose.onNodeWithContentDescription("إضافة موعد: ${first.name}").performClick()
+        compose.onNodeWithText("اختر المادة").assertDoesNotExist()
+        compose.onNodeWithText("تسليم وظيفة").performClick()
+        compose.onNodeWithText("حفظ الموعد").performClick()
+        compose.onNodeWithText("موعد جديد").assertDoesNotExist()
+        // Room resumes on the Android main looper, outside Compose's test clock.
+        fun awaitKind(kind: String) {
+            try {
+                compose.waitUntil(10_000) {
+                    compose.waitForIdle()
+                    vm.events.value.singleOrNull()?.kind == kind
+                }
+            } catch (timeout: ComposeTimeoutException) {
+                val stored = runBlocking { dao.getEvents() }.map { it.kind }
+                throw AssertionError("Expected $kind, stored=$stored, message=${vm.message.value}", timeout)
+            }
+        }
+        awaitKind("ASSIGNMENT")
+        val created = vm.events.value.single()
+        assertEquals(first.id, created.courseId)
+        assertEquals("ASSIGNMENT", created.kind)
+        compose.onNodeWithText(created.title).performClick()
+        compose.onNodeWithText("تعديل الموعد").assertIsDisplayed()
+        compose.onNodeWithText("امتحان").performClick()
+        compose.onNodeWithText("حفظ الموعد").performClick()
+        awaitKind("EXAM")
+        assertEquals(created.id, vm.events.value.single().id)
+        assertEquals(first.id, vm.events.value.single().courseId)
+        assertEquals(courses, runBlocking { dao.getCourses() }.sortedBy { it.id })
+        compose.onNodeWithText("امتحان").assertIsDisplayed()
+        capture(rootView, "course-cards")
+        compose.onNodeWithText(first.name).performClick()
+        val theory = hasSetTextAction() and hasText("درجة النظري")
+        compose.onNode(theory).performScrollTo().performTextInput("68")
+        compose.onNodeWithContentDescription("طي التفاصيل").performScrollTo().performClick()
+        compose.onNodeWithText(first.name).performClick()
+        compose.onNode(theory).assertTextContains("68")
     }
 
     @Test fun diplomacyHasOneEditableFieldAndKeepsLegacyPartialVisible() {
