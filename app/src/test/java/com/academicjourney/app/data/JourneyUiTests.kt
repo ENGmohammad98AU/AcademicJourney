@@ -33,6 +33,47 @@ class JourneyUiTests {
     private val p = ProgramEntity(2, 1, "برنامج الاختبار", gradingScheme = GradeCalculator.PRACTICAL_THEORY, passingGrade = 50.0)
     private val c = CourseEntity(3, 2, "مادة الاختبار", "101", academicYear = 1, semester = 1, practicalGrade = 20.0)
 
+    @Test fun bscmEnglishPreviewAndReportUseTheSeededCourseWithoutChangingItsMarks() {
+        val app = ApplicationProvider.getApplicationContext<Application>()
+        val db = androidx.room.Room.inMemoryDatabaseBuilder(app, AcademicDatabase::class.java)
+            .allowMainThreadQueries().build()
+        val (program, english) = try {
+            runBlocking {
+                val dao = db.academicDao()
+                SeedData.seed(dao)
+                val program = dao.getPrograms().single { it.name.contains("علوم الإدارة") }
+                program to dao.getCourses().filter { it.programId == program.id && it.code in setOf("L4", "L5") }
+            }
+        } finally { db.close() }
+        assertEquals(2, english.size)
+        english.forEach {
+            val marks = it.copy(assignmentGrade = 80.0, examGrade = 60.0)
+            assertEquals("الوظيفة (20%): 80.00\nالامتحان (80%): 60.00", AcademicReportPdf.components(marks, program))
+            assertEquals(64.0, GradeCalculator.calculate(marks, program).finalGrade!!, 0.0)
+        }
+        val l4 = english.single { it.code == "L4" }.copy(assignmentGrade = 80.0)
+        lateinit var root: View
+        var saved: CourseEntity? = null
+        compose.setContent {
+            val view = LocalView.current
+            SideEffect { root = view.rootView }
+            CompositionLocalProvider(androidx.compose.ui.platform.LocalLayoutDirection provides androidx.compose.ui.unit.LayoutDirection.Rtl) {
+                AcademicJourneyTheme {
+                    Column(Modifier.verticalScroll(rememberScrollState())) {
+                        JourneyHeading(program.name, l4.name + " • L4")
+                        GradeEntryCard(l4, program) { saved = it }
+                    }
+                }
+            }
+        }
+        compose.onNodeWithText("الوظيفة 20% والامتحان 80%", substring = true).assertIsDisplayed()
+        compose.onNode(hasSetTextAction() and hasText("درجة الامتحان")).performTextInput("60")
+        compose.onNodeWithText("64.00/100").assertExists()
+        compose.onNodeWithText("تحديث الدرجات المتاحة").performClick()
+        compose.runOnIdle { assertEquals(l4.copy(examGrade = 60.0), saved) }
+        capture(root, "bscm-english")
+    }
+
     @Test fun partialGradeStaysVisibleAndDraftSurvivesCollapse() {
         val vm = AcademicViewModel(ApplicationProvider.getApplicationContext<Application>())
         var saved: CourseEntity? = null
