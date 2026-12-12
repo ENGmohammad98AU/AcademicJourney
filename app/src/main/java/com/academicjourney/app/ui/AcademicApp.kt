@@ -1373,7 +1373,7 @@ private fun ProgramSummary(
                             }
                         }
                         HorizontalDivider()
-                        Text("حد النجاح: ${program.passingGrade.toInt()}/100", fontWeight = FontWeight.SemiBold)
+                        Text(com.academicjourney.app.domain.GradeExplanation.passingGrades(courses, program), fontWeight = FontWeight.SemiBold)
                         Text(
                             com.academicjourney.app.domain.GradeExplanation.average(courses, program),
                             style = MaterialTheme.typography.bodySmall,

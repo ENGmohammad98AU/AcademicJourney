@@ -162,7 +162,7 @@ fun GradeEntryCard(course: CourseEntity, program: ProgramEntity, actionLabel: St
         Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
             Text(when {
                 singleField -> "الدرجة من 100"
-                svu -> GradeExplanation.courseWeights(course, program) + " • يمكن حفظ كل درجة على حدة"
+                svu -> GradeExplanation.courseRuleText(course, program)
                 else -> "يمكن حفظ كل درجة على حدة"
             },
                 style = MaterialTheme.typography.labelLarge)
@@ -364,7 +364,7 @@ fun GradeEntryCard(course: CourseEntity, program: ProgramEntity, actionLabel: St
                             project -> "درجة المشروع هي الدرجة النهائية للمقرر، وتُدخل مباشرةً من 0 إلى 100."
                             direct -> "درجة المقرر النهائية تُدخل مباشرةً في حقل واحد بين 0 و100."
                             andalus -> "المجموع العملي = أعمال الطالب + الامتحان العملي. النتيجة النهائية = المجموع العملي + النظري، وبين 0 و100."
-                            svu -> GradeExplanation.courseWeights(course, program) + ". كل خانة بين 0 و100."
+                            svu -> GradeExplanation.courseRuleText(course, program) + ". كل خانة بين 0 و100."
                             else -> "النتيجة النهائية = العملي + النظري، ويجب أن تكون بين 0 و100."
                         },
                         style = MaterialTheme.typography.bodySmall
