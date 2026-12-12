@@ -11,6 +11,34 @@ import org.junit.Test
 
 class CalculatorTests {
     @Test
+    fun bscmEnglishWeightsAreScopedToTwoLevelsAndFlowIntoAverages() {
+        val bscm = program(GradeCalculator.SVU_WEIGHTED, 25.0, 75.0, 60.0, "علوم الإدارة – إدارة الموارد البشرية")
+        val l4 = course(code = "L4", assignmentGrade = 100.0, examGrade = 60.0, creditHours = 3)
+        val l5 = l4.copy(id = 2, code = "L5", assignmentGrade = 60.0, examGrade = 100.0)
+        val accounting = l4.copy(id = 3, code = "BAC504", creditHours = 5)
+        val courses = listOf(l4, l5, accounting)
+        assertEquals(listOf(68.0, 92.0, 70.0), courses.map { GradeCalculator.calculate(it, bscm).finalGrade })
+        assertEquals(830.0 / 11, GradeCalculator.overallAverage(courses, bscm)!!, 1e-9)
+        assertEquals(70.0, GradeCalculator.calculate(l4, bscm.copy(name = "التكنولوجيا المالية وتحليل الأعمال")).finalGrade!!, 0.0)
+        assertTrue(GradeExplanation.course(l5, bscm).first().contains("60 × 20% + الامتحان 100 × 80% = 92"))
+        assertTrue(GradeExplanation.programWeights(courses, bscm).contains("L4 وL5"))
+    }
+
+    @Test
+    fun bscmPartialGradesStayIncompleteAndAssistanceFollowsRounding() {
+        val p = program(GradeCalculator.SVU_WEIGHTED, 25.0, 75.0, 60.0, "علوم الإدارة – إدارة الموارد البشرية")
+        val c = course(code = "L5", assignmentGrade = 0.0, examGrade = 73.0)
+        val result = GradeCalculator.calculate(c, p)
+        assertEquals(58.4, result.rawGrade!!, 1e-9)
+        assertEquals(59.0, result.roundedGrade!!, 0.0)
+        assertEquals(1, result.assistancePoints)
+        assertEquals(60.0, result.finalGrade!!, 0.0)
+        assertNull(GradeCalculator.calculate(c.copy(assignmentGrade = null), p).finalGrade)
+        assertNull(GradeCalculator.average(listOf(c.copy(examGrade = null)), p))
+        assertTrue(GradeCalculator.calculate(c.copy(code = "L3", passedWithoutGrade = true), p).passedWithoutGrade)
+    }
+
+    @Test
     fun scientificPercentageExcludesFrenchAndReligion() {
         val grades = listOf(
             highSchool("العربية", 400, true, 400),
