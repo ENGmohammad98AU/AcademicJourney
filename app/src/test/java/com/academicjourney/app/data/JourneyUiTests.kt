@@ -47,11 +47,14 @@ class JourneyUiTests {
         } finally { db.close() }
         assertEquals(2, english.size)
         english.forEach {
-            val marks = it.copy(assignmentGrade = 80.0, examGrade = 60.0)
-            assertEquals("الوظيفة (20%): 80.00\nالامتحان (80%): 60.00", AcademicReportPdf.components(marks, program))
-            assertEquals(64.0, GradeCalculator.calculate(marks, program).finalGrade!!, 0.0)
+            val marks = it.copy(assignmentGrade = 70.0, examGrade = 45.0)
+            assertEquals("الوظيفة (20%): 70.00\nالامتحان (80%): 45.00", AcademicReportPdf.components(marks, program))
+            val result = GradeCalculator.calculate(marks, program)
+            assertEquals(50.0, result.finalGrade!!, 0.0)
+            assertEquals(true, result.isPassed)
+            assertEquals(0, result.assistancePoints)
         }
-        val l4 = english.single { it.code == "L4" }.copy(assignmentGrade = 80.0)
+        val l4 = english.single { it.code == "L4" }.copy(assignmentGrade = 70.0)
         lateinit var root: View
         var saved: CourseEntity? = null
         compose.setContent {
@@ -67,10 +70,12 @@ class JourneyUiTests {
             }
         }
         compose.onNodeWithText("الوظيفة 20% والامتحان 80%", substring = true).assertIsDisplayed()
-        compose.onNode(hasSetTextAction() and hasText("درجة الامتحان")).performTextInput("60")
-        compose.onNodeWithText("64.00/100").assertExists()
+        compose.onNodeWithText("حد النجاح: 50/100", substring = true).assertIsDisplayed()
+        compose.onNode(hasSetTextAction() and hasText("درجة الامتحان")).performTextInput("45")
+        compose.onNodeWithText("50.00/100").assertIsDisplayed()
+        compose.onNodeWithText("ناجح").assertIsDisplayed()
         compose.onNodeWithText("تحديث الدرجات المتاحة").performClick()
-        compose.runOnIdle { assertEquals(l4.copy(examGrade = 60.0), saved) }
+        compose.runOnIdle { assertEquals(l4.copy(examGrade = 45.0), saved) }
         capture(root, "bscm-english")
     }
 
