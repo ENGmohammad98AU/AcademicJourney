@@ -9,6 +9,23 @@ object GradeExplanation {
         if (it % 1.0 == 0.0) it.toInt().toString() else String.format(Locale.US, "%.2f", it)
     } ?: "—"
 
+    private fun weightsText(w: GradeCalculator.SvuWeights) =
+        "الوظيفة ${number(w.assignment)}% والامتحان ${number(w.exam)}%"
+
+    fun courseWeights(c: CourseEntity, p: ProgramEntity) = weightsText(GradeCalculator.svuWeights(c, p))
+
+    fun programWeights(courses: List<CourseEntity>, p: ProgramEntity): String {
+        val default = GradeCalculator.SvuWeights(p.assignmentWeight, p.examWeight)
+        val exceptions = courses.groupBy { GradeCalculator.svuWeights(it, p) }.filterKeys { it != default }
+        return buildString {
+            append("القاعدة العامة: ${weightsText(default)}.")
+            exceptions.forEach { (weights, group) ->
+                val codes = group.map { it.code }.distinct().sorted().joinToString(" و")
+                append(" استثناء لمقررات الإنكليزية $codes: ${weightsText(weights)}.")
+            }
+        }
+    }
+
     fun course(c: CourseEntity, p: ProgramEntity): List<String> {
         val r = GradeCalculator.calculate(c, p)
         if (r.passedWithoutGrade) return listOf("ناجح دون علامة. يُحتسب في التقدم والساعات، ولا يدخل في المعدل.", c.notes).filter { it.isNotBlank() }
@@ -19,8 +36,10 @@ object GradeExplanation {
         val formula = when {
             ProjectGradePolicy.usesSingleProjectGrade(c, p) -> "درجة المشروع المباشرة: ${number(r.rawGrade)}"
             p.gradingScheme == GradeCalculator.SINGLE_FINAL_GRADE -> "الدرجة النهائية المباشرة: ${number(c.directGrade)}"
-            p.gradingScheme == GradeCalculator.SVU_WEIGHTED ->
-                "الوظيفة ${number(c.assignmentGrade)} × ${number(p.assignmentWeight)}% + الامتحان ${number(c.examGrade)} × ${number(p.examWeight)}% = ${number(r.rawGrade)}"
+            p.gradingScheme == GradeCalculator.SVU_WEIGHTED -> {
+                val w = GradeCalculator.svuWeights(c, p)
+                "الوظيفة ${number(c.assignmentGrade)} × ${number(w.assignment)}% + الامتحان ${number(c.examGrade)} × ${number(w.exam)}% = ${number(r.rawGrade)}"
+            }
             p.gradingScheme == GradeCalculator.ANDALUS_SPLIT_PRACTICAL_THEORY ->
                 "أعمال الطالب/العملي ${number(c.studentWorkGrade ?: c.practicalGrade)} + الامتحان العملي ${number(c.practicalExamGrade ?: 0.0)} + النظري ${number(c.theoryGrade)} = ${number(r.rawGrade)}"
             else -> "العملي ${number(c.practicalGrade)} + النظري ${number(c.theoryGrade)} = ${number(r.rawGrade)}"

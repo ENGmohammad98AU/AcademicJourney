@@ -21,6 +21,21 @@ object GradeCalculator {
     const val ANDALUS_SPLIT_PRACTICAL_THEORY = "ANDALUS_SPLIT_PRACTICAL_THEORY"
     const val SINGLE_FINAL_GRADE = "SINGLE_FINAL_GRADE"
 
+    data class SvuWeights(val assignment: Double, val exam: Double)
+
+    // The same level codes occur in other curricula. Resolve the exception by
+    // program and course, without rewriting the student's saved components.
+    private val bscmEnglish = SvuWeights(20.0, 80.0)
+    private val bscmEnglishCodes = setOf("L4", "L5", "ENG4", "ENG5", "ENG_L4", "ENG_L5")
+
+    fun svuWeights(course: CourseEntity, program: ProgramEntity): SvuWeights {
+        val bscm = program.name.contains("علوم الإدارة") ||
+            program.name.contains("إدارة الموارد البشرية") || program.name.trim().equals("BSCM", ignoreCase = true)
+        return if (program.gradingScheme == SVU_WEIGHTED && bscm &&
+            course.code.trim().uppercase() in bscmEnglishCodes
+        ) bscmEnglish else SvuWeights(program.assignmentWeight, program.examWeight)
+    }
+
     fun calculate(course: CourseEntity, program: ProgramEntity): GradeResult {
         if (course.passedWithoutGrade) {
             return GradeResult(
@@ -43,8 +58,8 @@ object GradeCalculator {
                     val assignment = course.assignmentGrade ?: return GradeResult(null, null)
                     val exam = course.examGrade ?: return GradeResult(null, null)
                     if (!valid(assignment) || !valid(exam)) return GradeResult(null, null)
-                    assignment * program.assignmentWeight / 100.0 +
-                        exam * program.examWeight / 100.0
+                    val weights = svuWeights(course, program)
+                    assignment * weights.assignment / 100.0 + exam * weights.exam / 100.0
                 }
             }
 
