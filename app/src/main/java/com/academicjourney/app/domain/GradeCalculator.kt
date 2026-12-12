@@ -21,6 +21,25 @@ object GradeCalculator {
     const val ANDALUS_SPLIT_PRACTICAL_THEORY = "ANDALUS_SPLIT_PRACTICAL_THEORY"
     const val SINGLE_FINAL_GRADE = "SINGLE_FINAL_GRADE"
 
+    data class CourseRule(val assignment: Double, val exam: Double, val passingGrade: Double)
+
+    fun programRule(program: ProgramEntity) =
+        CourseRule(program.assignmentWeight, program.examWeight, program.passingGrade)
+
+    // The same level codes occur in other curricula. Resolve the exception by
+    // program and course, without rewriting the student's saved components.
+    private val bscmEnglish = CourseRule(assignment = 20.0, exam = 80.0, passingGrade = 50.0)
+    private val bscmEnglishCodes = setOf("L4", "L5", "ENG4", "ENG5", "ENG_L4", "ENG_L5")
+
+    fun courseRule(course: CourseEntity, program: ProgramEntity): CourseRule {
+        if (program.gradingScheme != SVU_WEIGHTED || course.code.trim().uppercase() !in bscmEnglishCodes) {
+            return programRule(program)
+        }
+        val bscm = program.name.contains("علوم الإدارة") ||
+            program.name.contains("إدارة الموارد البشرية") || program.name.trim().equals("BSCM", ignoreCase = true)
+        return if (bscm) bscmEnglish else programRule(program)
+    }
+
     fun calculate(course: CourseEntity, program: ProgramEntity): GradeResult {
         if (course.passedWithoutGrade) {
             return GradeResult(
@@ -31,6 +50,7 @@ object GradeCalculator {
                 passedWithoutGrade = true
             )
         }
+        val rule = courseRule(course, program)
         val rawGrade = when (program.gradingScheme) {
             SVU_WEIGHTED -> {
                 if (ProjectGradePolicy.usesSingleProjectGrade(course, program)) {
@@ -43,8 +63,7 @@ object GradeCalculator {
                     val assignment = course.assignmentGrade ?: return GradeResult(null, null)
                     val exam = course.examGrade ?: return GradeResult(null, null)
                     if (!valid(assignment) || !valid(exam)) return GradeResult(null, null)
-                    assignment * program.assignmentWeight / 100.0 +
-                        exam * program.examWeight / 100.0
+                    assignment * rule.assignment / 100.0 + exam * rule.exam / 100.0
                 }
             }
 
@@ -78,11 +97,11 @@ object GradeCalculator {
             else -> return GradeResult(null, null)
         }
         val roundedGrade = roundUniversityGrade(rawGrade)
-        val assistancePoints = assistancePointsFor(roundedGrade, program)
+        val assistancePoints = assistancePointsFor(roundedGrade, rule.passingGrade, maximumAssistance(program))
         val finalGrade = (roundedGrade + assistancePoints).coerceAtMost(100.0)
         return GradeResult(
             finalGrade = finalGrade,
-            isPassed = finalGrade >= program.passingGrade,
+            isPassed = finalGrade >= rule.passingGrade,
             rawGrade = rawGrade,
             roundedGrade = roundedGrade,
             assistancePoints = assistancePoints
@@ -104,10 +123,9 @@ object GradeCalculator {
         ) 2 else 0
     }
 
-    private fun assistancePointsFor(roundedGrade: Double, program: ProgramEntity): Int {
-        val limit = maximumAssistance(program)
-        if (limit == 0 || roundedGrade >= program.passingGrade) return 0
-        val needed = ceil(program.passingGrade - roundedGrade).toInt()
+    private fun assistancePointsFor(roundedGrade: Double, passingGrade: Double, limit: Int): Int {
+        if (limit == 0 || roundedGrade >= passingGrade) return 0
+        val needed = ceil(passingGrade - roundedGrade).toInt()
         return needed.takeIf { it in 1..limit } ?: 0
     }
 

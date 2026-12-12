@@ -30,7 +30,7 @@ val LocalJourneyNavigation = staticCompositionLocalOf<(String) -> Unit> { {} }
 fun JourneyNavigation(selected: String, onNavigate: (String) -> Unit = LocalJourneyNavigation.current) {
     NavigationBar(containerColor = MaterialTheme.colorScheme.surface) {
         listOf(Triple("home", "الرئيسية", Icons.Rounded.Home),
-            Triple("current", "فصلي الحالي", Icons.Rounded.MenuBook),
+            Triple("dates", "مواعيدي", Icons.Rounded.Event),
             Triple("stats", "الإحصائيات", Icons.Rounded.Insights),
             Triple("more", "المزيد", Icons.Rounded.MoreHoriz)).forEach { (key, label, icon) ->
             NavigationBarItem(selected == key, { onNavigate(key) },
@@ -73,29 +73,38 @@ fun JourneyDashboard(universities: List<UniversityEntity>, programs: List<Progra
     onProgram: (Long) -> Unit, onCourse: (Long) -> Unit, onDates: () -> Unit, onHighSchool: () -> Unit, programStates: List<ProgramStudyEntity> = emptyList()) {
     val program = programs.firstOrNull { it.id == pinned }
         ?: courses.firstOrNull { it.id == lastCourse }?.let { c -> programs.firstOrNull { it.id == c.programId } }
-        ?: programs.firstOrNull { p -> courses.any { it.programId == p.id && it.isCurrentSemester } }
     val upcoming = events.filter { it.startsAt > System.currentTimeMillis() }.take(3)
     val partial = courses.filter { c -> programs.firstOrNull { it.id == c.programId }?.let { PartialGradePreviewBuilder.forCourse(c, it) != null } == true }
     JourneyPage("مسيرتي الأكاديمية", selected = "home") { pad ->
         LazyColumn(Modifier.padding(pad), contentPadding = PaddingValues(16.dp),
             verticalArrangement = Arrangement.spacedBy(16.dp)) {
-            item { JourneyHeading("خطوة جديدة في مسيرتك", "درجاتك ومواعيدك وتقدّمك، في مكان واحد") }
             if (program != null) item {
                 val pc = courses.filter { it.programId == program.id }
                 val standing = StudentStandingCalculator.calculate(universities.firstOrNull { it.id == program.universityId }?.name.orEmpty(), program, pc, programStates.firstOrNull { it.programId == program.id }?.durationConfirmed ?: false)
                 Surface(Modifier.fillMaxWidth().clickable { onProgram(program.id) },
                     color = MaterialTheme.colorScheme.primary, shape = RoundedCornerShape(28.dp)) {
-                    Column(Modifier.padding(22.dp), verticalArrangement = Arrangement.spacedBy(14.dp)) {
+                    Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
                         Text("متابعة مسيرتي", color = Color(0xFFE2C991), style = MaterialTheme.typography.labelLarge)
-                        Text(program.name, style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold)
+                        Text(program.name, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
                         Text(standing.title + " • ${standing.passedCourses} من ${pc.size} مقررًا")
                         LinearProgressIndicator(progress = { standing.passedCourses.toFloat() / maxOf(pc.size, 1) },
                             modifier = Modifier.fillMaxWidth().height(7.dp), color = Color(0xFFE2C991), trackColor = Color(0xFF487F84))
-                        Text("المعدل  ${GradeExplanation.number(GradeCalculator.overallAverage(pc, program))}", style = MaterialTheme.typography.headlineSmall,
+                        Text("المعدل  ${GradeExplanation.number(GradeCalculator.overallAverage(pc, program))}", style = MaterialTheme.typography.titleMedium,
                             maxLines = 1, softWrap = false)
                     }
                 }
             } else item { PearlCard { Text("ابدأ باختيار جامعتك وبرنامجك. يمكنك تثبيت برنامجك من «المزيد» ليظهر هنا وفي ودجت الهاتف.") } }
+            item { JourneyHeading("جامعاتي", "اختر الجامعة لعرض برامجها") }
+            items(universities.chunked(2)) { row ->
+                Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                    row.forEach { u -> PearlCard(Modifier.weight(1f), onClick = { onUniversity(u.id) }) {
+                        Image(painterResource(universityLogo(u.name)), "شعار ${u.name}", modifier = Modifier.size(44.dp))
+                        Text(u.name, fontWeight = FontWeight.Bold, minLines = 2)
+                        Text("البرامج: ${programs.count { it.universityId == u.id }}", style = MaterialTheme.typography.bodySmall)
+                    } }
+                    if (row.size == 1) Spacer(Modifier.weight(1f))
+                }
+            }
             courses.firstOrNull { it.id == lastCourse }?.let { last ->
                 item { PearlCard(onClick = { onCourse(last.id) }) { JourneyHeading("أكمل من حيث توقفت", last.name) } }
             }
@@ -108,17 +117,6 @@ fun JourneyDashboard(universities: List<UniversityEntity>, programs: List<Progra
                 PearlCard(onClick = { onCourse(e.courseId) }) {
                     JourneyHeading(e.title, courses.firstOrNull { it.id == e.courseId }?.name)
                     Text(journeyDate(e.startsAt), color = MaterialTheme.colorScheme.primary, fontWeight = FontWeight.Bold)
-                }
-            }
-            item { JourneyHeading("جامعاتي", "اختر الجامعة لعرض برامجها") }
-            items(universities.chunked(2)) { row ->
-                Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                    row.forEach { u -> PearlCard(Modifier.weight(1f), onClick = { onUniversity(u.id) }) {
-                        Image(painterResource(universityLogo(u.name)), "شعار ${u.name}", modifier = Modifier.size(44.dp))
-                        Text(u.name, fontWeight = FontWeight.Bold, minLines = 2)
-                        Text("${programs.count { it.universityId == u.id }} برامج", style = MaterialTheme.typography.bodySmall)
-                    } }
-                    if (row.size == 1) Spacer(Modifier.weight(1f))
                 }
             }
             if (partial.isNotEmpty()) {
@@ -134,37 +132,47 @@ fun JourneyDashboard(universities: List<UniversityEntity>, programs: List<Progra
 
 @Composable
 fun CourseSummary(c: CourseEntity, p: ProgramEntity) {
-    val r = GradeCalculator.calculate(c, p)
-    val partial = PartialGradePreviewBuilder.forCourse(c, p)
     Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
         Text(c.name, fontWeight = FontWeight.Bold, style = MaterialTheme.typography.titleMedium)
         Text(listOfNotNull(c.code.takeIf { it.isNotBlank() }, c.creditHours?.let { "$it ساعات" }).joinToString(" • "),
             style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        CourseResult(c, p)
+    }
+}
+
+@Composable
+internal fun CourseResult(c: CourseEntity, p: ProgramEntity) {
+    val r = GradeCalculator.calculate(c, p)
+    val partial = PartialGradePreviewBuilder.forCourse(c, p)
+    Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
         Text(when {
             r.passedWithoutGrade -> "ناجح دون علامة"
-            r.finalGrade != null -> "${GradeExplanation.number(r.finalGrade)} / 100 • ${if (r.isPassed == true) "ناجح" else "راسب"}" +
+            r.finalGrade != null -> "\u2066${GradeExplanation.number(r.finalGrade)}/100\u2069 • ${if (r.isPassed == true) "ناجح" else "راسب"}" +
                 if (r.assistancePoints > 0) " • مساعدة +${r.assistancePoints}" else ""
             partial != null -> partial.entered.joinToString(" • ") { "${it.label}: ${GradeExplanation.number(it.value)}" }
             else -> "لم تُدخل الدرجات"
-        }, color = if (r.isPassed == false) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.primary)
+        }, style = MaterialTheme.typography.bodySmall, fontWeight = FontWeight.SemiBold, color = if (r.isPassed == false) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.primary)
         if (partial != null) Text(partial.missingNotice, style = MaterialTheme.typography.bodySmall)
     }
 }
 
 @Composable
 fun CourseAccordion(c: CourseEntity, p: ProgramEntity, expanded: Boolean, onToggle: () -> Unit,
-    onSave: (CourseEntity) -> Unit, vm: AcademicViewModel, onSchedule: (Long) -> Unit, canCollapse: Boolean = true) {
+    onSave: (CourseEntity) -> Unit, vm: AcademicViewModel, onSchedule: (Long) -> Unit, canCollapse: Boolean = true, belowTiles: Boolean = false) {
     val holder = rememberSaveableStateHolder()
     PearlCard {
-        Row(Modifier.fillMaxWidth().clickable(enabled = canCollapse, onClick = onToggle), verticalAlignment = Alignment.CenterVertically) {
+        if (belowTiles) Row(verticalAlignment = Alignment.CenterVertically) {
+            Text(c.name, Modifier.weight(1f), fontWeight = FontWeight.Bold)
+            IconButton(onClick = onToggle) { Icon(Icons.Rounded.Close, "طي التفاصيل") }
+        } else Row(Modifier.fillMaxWidth().clickable(enabled = canCollapse, onClick = onToggle), verticalAlignment = Alignment.CenterVertically) {
             Box(Modifier.weight(1f)) { CourseSummary(c, p) }
             if (canCollapse) Icon(if (expanded) Icons.Rounded.ExpandLess else Icons.Rounded.ExpandMore, if (expanded) "طي التفاصيل" else "عرض التفاصيل")
         }
         if (expanded) holder.SaveableStateProvider(c.id) {
             HorizontalDivider()
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                Checkbox(c.isCurrentSemester, onCheckedChange = { vm.setCurrent(c.id, it) })
-                Text("ضمن فصلي الحالي", Modifier.weight(1f))
+            if (!belowTiles) {
+                val events by vm.events.collectAsState()
+                CourseDates(c, p, events, vm, onSchedule)
             }
             GradeEntryCard(c, p, onSave)
             var explain by rememberSaveable { mutableStateOf(false) }
@@ -181,75 +189,11 @@ fun CourseAccordion(c: CourseEntity, p: ProgramEntity, expanded: Boolean, onTogg
             }
             OutlinedTextField(note, { note = it }, Modifier.fillMaxWidth(), label = { Text("ملاحظاتي") }, minLines = 2)
             TextButton(onClick = { vm.saveNotes(c.id, note) }, enabled = note != c.notes) { Text("حفظ الملاحظة") }
-            OutlinedButton(onClick = { onSchedule(c.id) }, Modifier.fillMaxWidth()) {
-                Icon(Icons.Rounded.Event, null); Spacer(Modifier.width(8.dp)); Text("مواعيد الامتحانات والوظائف")
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Checkbox(c.isCurrentSemester, onCheckedChange = { vm.setCurrent(c.id, it) })
+                Text("ضمن فصلي الحالي", Modifier.weight(1f))
             }
         }
-    }
-}
-
-@Composable
-fun ExpandableYearScreen(program: ProgramEntity?, year: Int, courses: List<CourseEntity>, vm: AcademicViewModel,
-    onBack: () -> Unit, onSave: (CourseEntity) -> Unit, onSchedule: (Long) -> Unit) {
-    if (program == null) return
-    var query by rememberSaveable { mutableStateOf("") }
-    var semesters by rememberSaveable { mutableStateOf(listOf(1)) }
-    var expanded by rememberSaveable { mutableStateOf(emptyList<Long>()) }
-    var archiveSemester by rememberSaveable { mutableStateOf<Int?>(null) }
-    var archiveLabel by rememberSaveable { mutableStateOf("") }
-    JourneyPage("السنة $year • ${program.name}", onBack) { pad ->
-        LazyColumn(Modifier.padding(pad), contentPadding = PaddingValues(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-            item { OutlinedTextField(query, { query = it }, Modifier.fillMaxWidth(), label = { Text("بحث بالاسم أو الرقم أو الرمز") },
-                leadingIcon = { Icon(Icons.Rounded.Search, null) }, singleLine = true) }
-            item { Row {
-                TextButton(onClick = { semesters = listOf(1, 2); expanded = courses.map { it.id } }) { Text("فتح الكل") }
-                TextButton(onClick = { semesters = emptyList(); expanded = emptyList() }) { Text("طي الكل") }
-            } }
-            listOf(1, 2).forEach { semester ->
-                val sc = courses.filter { it.semester == semester }
-                val filtered = sc.filter { CourseSearch.matches(it, query) }
-                if (query.isBlank() || filtered.isNotEmpty()) {
-                    item(key = "semester:$semester") {
-                        PearlCard(onClick = { semesters = if (semester in semesters) semesters - semester else semesters + semester }) {
-                            Row(verticalAlignment = Alignment.CenterVertically) {
-                                Column(Modifier.weight(1f)) {
-                                    Text(if (semester == 1) "الفصل الأول • ف1" else "الفصل الثاني • ف2", fontWeight = FontWeight.Bold)
-                                    Text("${sc.size} مقررات • المعدل ${GradeExplanation.number(GradeCalculator.average(sc, program))}",
-                                        style = MaterialTheme.typography.bodySmall)
-                                }
-                                Icon(if (semester in semesters) Icons.Rounded.ExpandLess else Icons.Rounded.ExpandMore, null)
-                            }
-                        }
-                    }
-                    if (semester in semesters || query.isNotBlank()) {
-                        item(key = "average:$semester") {
-                            Text(GradeExplanation.average(sc, program), style = MaterialTheme.typography.bodySmall)
-                        }
-                        items(filtered, key = { it.id }) { c ->
-                            CourseAccordion(c, program, c.id in expanded,
-                                { expanded = if (c.id in expanded) expanded - c.id else expanded + c.id; vm.rememberCourse(c.id) },
-                                onSave, vm, onSchedule)
-                        }
-                        item(key = "archive:$semester") {
-                            OutlinedButton(onClick = { archiveSemester = semester }, enabled = sc.isNotEmpty(), modifier = Modifier.fillMaxWidth()) {
-                                Icon(Icons.Rounded.Inventory2, null); Spacer(Modifier.width(8.dp)); Text("حفظ لقطة هذا الفصل في الأرشيف")
-                            }
-                        }
-                    }
-                }
-            }
-            if (query.isNotBlank() && courses.none { CourseSearch.matches(it, query) }) item { Text("لا توجد مادة مطابقة.") }
-        }
-    }
-    archiveSemester?.let { semester ->
-        AlertDialog(onDismissRequest = { archiveSemester = null },
-            title = { Text("أرشفة الفصل $semester") },
-            text = { Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                Text("تُحفظ لقطة ثابتة للدرجات الحالية وتاريخها. يمكنك متابعة تعديل درجاتك بعد الأرشفة.")
-                OutlinedTextField(archiveLabel, { archiveLabel = it }, label = { Text("اسم اللقطة (اختياري)") })
-            } },
-            confirmButton = { TextButton(onClick = { vm.archive(program.id, year, semester, archiveLabel); archiveSemester = null; archiveLabel = "" }) { Text("حفظ اللقطة") } },
-            dismissButton = { TextButton(onClick = { archiveSemester = null }) { Text("إلغاء") } })
     }
 }
 
@@ -261,7 +205,8 @@ fun CurrentSemesterScreen(programs: List<ProgramEntity>, universities: List<Univ
     var expanded by rememberSaveable { mutableStateOf(emptyList<Long>()) }
     val selected = courses.filter { it.isCurrentSemester }
     val shown = (if (choosing) courses else selected).filter { CourseSearch.matches(it, query) }
-    JourneyPage("فصلي الحالي", selected = "current") { pad ->
+    val navigate = LocalJourneyNavigation.current
+    JourneyPage("فصلي الحالي", onBack = { navigate("more") }) { pad ->
         LazyColumn(Modifier.padding(pad), contentPadding = PaddingValues(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
             item { JourneyHeading("${selected.size} مقررًا في خطتك", "اجمع موادك من أي جامعة أو سنة؛ تبقى كل مادة في موضعها الأصلي.") }
             item { FilledTonalButton(onClick = { choosing = !choosing }, Modifier.fillMaxWidth()) { Text(if (choosing) "تم اختيار المواد" else "اختيار مواد الفصل") } }

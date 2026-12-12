@@ -11,6 +11,72 @@ import org.junit.Test
 
 class CalculatorTests {
     @Test
+    fun bscmEnglishWeightsAreScopedToTwoLevelsAndFlowIntoAverages() {
+        val bscm = program(GradeCalculator.SVU_WEIGHTED, 25.0, 75.0, 60.0, "علوم الإدارة – إدارة الموارد البشرية")
+        val l4 = course(code = "L4", assignmentGrade = 100.0, examGrade = 60.0, creditHours = 3)
+        val l5 = l4.copy(id = 2, code = "L5", assignmentGrade = 60.0, examGrade = 100.0)
+        val accounting = l4.copy(id = 3, code = "BAC504", creditHours = 5)
+        val courses = listOf(l4, l5, accounting)
+        assertEquals(listOf(68.0, 92.0, 70.0), courses.map { GradeCalculator.calculate(it, bscm).finalGrade })
+        assertEquals(830.0 / 11, GradeCalculator.overallAverage(courses, bscm)!!, 1e-9)
+        assertEquals(70.0, GradeCalculator.calculate(l4, bscm.copy(name = "التكنولوجيا المالية وتحليل الأعمال")).finalGrade!!, 0.0)
+        assertTrue(GradeExplanation.course(l5, bscm).first().contains("60 × 20% + الامتحان 100 × 80% = 92"))
+        assertTrue(GradeExplanation.programWeights(courses, bscm).contains("L4 وL5"))
+    }
+
+    @Test
+    fun bscmPartialGradesStayIncompleteAndAssistanceFollowsRounding() {
+        val p = program(GradeCalculator.SVU_WEIGHTED, 25.0, 75.0, 60.0, "علوم الإدارة – إدارة الموارد البشرية")
+        val c = course(code = "L5", assignmentGrade = 2.0, examGrade = 60.0)
+        val result = GradeCalculator.calculate(c, p)
+        assertEquals(48.4, result.rawGrade!!, 1e-9)
+        assertEquals(49.0, result.roundedGrade!!, 0.0)
+        assertEquals(1, result.assistancePoints)
+        assertEquals(50.0, result.finalGrade!!, 0.0)
+        assertNull(GradeCalculator.calculate(c.copy(assignmentGrade = null), p).finalGrade)
+        assertNull(GradeCalculator.average(listOf(c.copy(examGrade = null)), p))
+        assertTrue(GradeCalculator.calculate(c.copy(code = "L3", passedWithoutGrade = true), p).passedWithoutGrade)
+    }
+
+    @Test
+    fun bscmEnglishPassesAtFiftyAndNeverReceivesAssistanceTowardsSixty() {
+        val p = program(GradeCalculator.SVU_WEIGHTED, 25.0, 75.0, 60.0, "علوم الإدارة – إدارة الموارد البشرية")
+        for (code in listOf("L4", "L5")) {
+            fun result(mark: Double) = GradeCalculator.calculate(
+                course(code = code, assignmentGrade = mark, examGrade = mark), p
+            )
+            assertEquals(false, result(47.0).isPassed)
+            assertEquals(0, result(47.0).assistancePoints)
+            for (mark in listOf(48, 49, 50, 55, 58, 59)) {
+                val r = result(mark.toDouble())
+                assertEquals(true, r.isPassed)
+                assertEquals(maxOf(50 - mark, 0), r.assistancePoints)
+                assertEquals(maxOf(50, mark).toDouble(), r.finalGrade!!, 0.0)
+            }
+        }
+    }
+
+    @Test
+    fun bscmEnglishPassesCountTowardsHoursWithoutChangingOtherThresholds() {
+        val p = program(GradeCalculator.SVU_WEIGHTED, 25.0, 75.0, 60.0, "علوم الإدارة – إدارة الموارد البشرية")
+        val l4 = course(code = "L4", assignmentGrade = 70.0, examGrade = 45.0, creditHours = 3)
+        val l5 = l4.copy(id = 2, code = "L5", assignmentGrade = 0.0, examGrade = 73.0)
+        val accounting = l4.copy(id = 3, code = "BAC504", assignmentGrade = 50.0, examGrade = 50.0, creditHours = 5)
+        val courses = listOf(l4, l5, accounting)
+        val standing = StudentStandingCalculator.calculate("الجامعة الافتراضية السورية", p, courses)
+        assertEquals(2, standing.passedCourses)
+        assertEquals(6, standing.earnedCreditHours)
+        assertEquals(54.5, GradeCalculator.average(listOf(l4, l5), p)!!, 0.0)
+        assertEquals(false, GradeCalculator.calculate(accounting, p).isPassed)
+        assertEquals(60.0, GradeCalculator.calculate(accounting.copy(assignmentGrade = 59.0, examGrade = 59.0), p).finalGrade!!, 0.0)
+        assertEquals(false, GradeCalculator.calculate(l4, p.copy(name = "التكنولوجيا المالية وتحليل الأعمال")).isPassed)
+        assertTrue(GradeExplanation.course(l4, p).last().contains("50/100"))
+        val summary = GradeExplanation.passingGrades(courses, p)
+        assertTrue(summary.contains("50/100 لمقررات L4 وL5"))
+        assertTrue(summary.contains("60/100 لبقية المقررات"))
+    }
+
+    @Test
     fun scientificPercentageExcludesFrenchAndReligion() {
         val grades = listOf(
             highSchool("العربية", 400, true, 400),

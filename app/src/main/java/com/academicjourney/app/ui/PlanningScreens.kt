@@ -33,7 +33,9 @@ import java.util.Calendar
 import java.util.Date
 import java.util.UUID
 
-fun journeyDate(millis: Long): String = DateFormat.getDateTimeInstance(DateFormat.MEDIUM, DateFormat.SHORT).format(Date(millis))
+private val journeyLocale = java.util.Locale.forLanguageTag("ar-SY")
+
+fun journeyDate(millis: Long): String = DateFormat.getDateTimeInstance(DateFormat.MEDIUM, DateFormat.SHORT, journeyLocale).format(Date(millis))
 
 @Composable
 fun JourneyMoreScreen(vm: AcademicViewModel, programs: List<ProgramEntity>, universities: List<UniversityEntity>,
@@ -41,6 +43,7 @@ fun JourneyMoreScreen(vm: AcademicViewModel, programs: List<ProgramEntity>, univ
     onDates: () -> Unit, onHistory: () -> Unit, onArchives: () -> Unit, onHighSchool: () -> Unit, onTool: (String) -> Unit = {}) {
     val context = LocalContext.current
     var menu by remember { mutableStateOf(false) }
+    val navigate = LocalJourneyNavigation.current
     JourneyPage("المزيد", selected = "more") { pad ->
         LazyColumn(Modifier.padding(pad), contentPadding = PaddingValues(16.dp), verticalArrangement = Arrangement.spacedBy(14.dp)) {
             item { PearlCard {
@@ -62,6 +65,9 @@ fun JourneyMoreScreen(vm: AcademicViewModel, programs: List<ProgramEntity>, univ
                         Text("إضافة الودجت للشاشة الرئيسية")
                     }
                 } else Text("لإضافته: اضغط مطولًا على شاشة الهاتف، ثم اختر الأدوات المصغّرة ← مسيرتي الأكاديمية.", style = MaterialTheme.typography.bodySmall)
+            } }
+            item { PearlCard(onClick = { navigate("current") }) {
+                JourneyHeading("فصلي الحالي", "اجمع مواد من برامج مختلفة في قائمة اختيارية")
             } }
             item { PearlCard {
                 JourneyHeading("النسخ الاحتياطي والاستعادة", if (lastBackup > 0) "آخر تصدير ناجح: ${journeyDate(lastBackup)}" else "لم تُصدّر نسخة احتياطية من هذا الإصدار بعد.")
@@ -89,13 +95,14 @@ fun JourneyMoreScreen(vm: AcademicViewModel, programs: List<ProgramEntity>, univ
 @Composable
 fun EventsScreen(events: List<AcademicEventEntity>, courses: List<CourseEntity>, programs: List<ProgramEntity>,
     vm: AcademicViewModel, filterCourse: Long?, onBack: () -> Unit) {
-    var editor by remember { mutableStateOf<AcademicEventEntity?>(null) }
+    var editing by rememberSaveable { mutableStateOf<String?>(null) }
+    val editor = events.firstOrNull { it.id == editing }
     var adding by rememberSaveable { mutableStateOf(false) }
     var past by rememberSaveable { mutableStateOf(false) }
-    var weekly by rememberSaveable { mutableStateOf(true) }
+    var weekly by rememberSaveable { mutableStateOf(false) }
     var deletion by remember { mutableStateOf<AcademicEventEntity?>(null) }
     val selected = events.filter { (filterCourse == null || it.courseId == filterCourse) && (past || it.startsAt >= System.currentTimeMillis()) }
-    JourneyPage(if (filterCourse == null) "مواعيدي" else courses.firstOrNull { it.id == filterCourse }?.name ?: "مواعيد المادة", onBack) { pad ->
+    JourneyPage(if (filterCourse == null) "مواعيدي" else courses.firstOrNull { it.id == filterCourse }?.name ?: "مواعيد المادة", onBack, selected = if (filterCourse == null) "dates" else null) { pad ->
         LazyColumn(Modifier.padding(pad), contentPadding = PaddingValues(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
             item { Button(onClick = { adding = true }, enabled = courses.isNotEmpty(), modifier = Modifier.fillMaxWidth()) {
                 Icon(Icons.Rounded.Add, null); Spacer(Modifier.width(8.dp)); Text("إضافة موعد امتحان أو تسليم")
@@ -103,7 +110,7 @@ fun EventsScreen(events: List<AcademicEventEntity>, courses: List<CourseEntity>,
             item { Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 FilterChip(weekly, { weekly = true }, label = { Text("الأسبوع") }); FilterChip(!weekly, { weekly = false }, label = { Text("القائمة") })
             } }
-            if (weekly) item { WeekCalendar(events.filter { filterCourse == null || it.courseId == filterCourse }, courses) { editor = it } }
+            if (weekly) item { WeekCalendar(events.filter { filterCourse == null || it.courseId == filterCourse }, courses) { editing = it.id } }
             if (!weekly) {
             item { FilterChip(past, { past = !past }, label = { Text("إظهار المواعيد السابقة") }) }
             if (selected.isEmpty()) item { PearlCard { Text("لا توجد مواعيد ${if (past) "مسجّلة" else "قادمة"}.") } }
@@ -114,7 +121,7 @@ fun EventsScreen(events: List<AcademicEventEntity>, courses: List<CourseEntity>,
                     if (e.place.isNotBlank()) Text(e.place, style = MaterialTheme.typography.bodySmall)
                     Text(reminderLabel(e.reminderMinutes), style = MaterialTheme.typography.bodySmall)
                     Row {
-                        TextButton(onClick = { editor = e }) { Text("تعديل") }
+                        TextButton(onClick = { editing = e.id }) { Text("تعديل") }
                         TextButton(onClick = { deletion = e }) { Text("حذف", color = MaterialTheme.colorScheme.error) }
                     }
                 }
@@ -122,7 +129,7 @@ fun EventsScreen(events: List<AcademicEventEntity>, courses: List<CourseEntity>,
         }
     }
     }
-    if (adding || editor != null) EventEditor(editor, filterCourse, courses, programs, vm) { adding = false; editor = null }
+    if (adding || editor != null) EventEditor(editor, filterCourse, courses, programs, vm) { adding = false; editing = null }
     deletion?.let { event ->
         AlertDialog(onDismissRequest = { deletion = null }, title = { Text("حذف الموعد؟") },
             text = { Text(event.title + "\n" + journeyDate(event.startsAt)) },
@@ -143,7 +150,7 @@ private fun reminderLabel(minutes: Int?) = when (minutes) {
 }
 
 @Composable
-private fun EventEditor(event: AcademicEventEntity?, initialCourse: Long?, courses: List<CourseEntity>,
+internal fun EventEditor(event: AcademicEventEntity?, initialCourse: Long?, courses: List<CourseEntity>,
     programs: List<ProgramEntity>, vm: AcademicViewModel, onDismiss: () -> Unit) {
     val context = LocalContext.current
     var courseId by rememberSaveable { mutableStateOf(event?.courseId ?: initialCourse ?: 0L) }
@@ -153,64 +160,96 @@ private fun EventEditor(event: AcademicEventEntity?, initialCourse: Long?, cours
     var duration by rememberSaveable { mutableStateOf((event?.durationMinutes ?: 120).toString()) }
     var startsAt by rememberSaveable { mutableStateOf(event?.startsAt ?: Calendar.getInstance().apply { add(Calendar.DAY_OF_MONTH, 1); set(Calendar.HOUR_OF_DAY, 9); set(Calendar.MINUTE, 0); set(Calendar.SECOND, 0); set(Calendar.MILLISECOND, 0) }.timeInMillis) }
     var minutes by rememberSaveable { mutableStateOf(event?.reminderMinutes) }
-    var choosing by rememberSaveable { mutableStateOf(false) }
+    val locked = initialCourse != null || event != null
+    var choosing by rememberSaveable { mutableStateOf(!locked) }
+    var extras by rememberSaveable { mutableStateOf(false) }
     var query by rememberSaveable { mutableStateOf("") }
     var reminderMenu by remember { mutableStateOf(false) }
     var error by remember { mutableStateOf<String?>(null) }
-    var pending by remember { mutableStateOf<AcademicEventEntity?>(null) }
+    var pending by rememberSaveable { mutableStateOf(false) }
+    val eventId = rememberSaveable { event?.id ?: UUID.randomUUID().toString() }
+    fun toEvent() = AcademicEventEntity(eventId, courseId, kind, title.trim(), place.trim(), startsAt,
+        minutes, durationMinutes = duration.toInt())
     val permission = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
-        pending?.let { e ->
+        if (pending) {
+            val e = toEvent()
             vm.saveEvent(if (granted) e else e.copy(reminderMinutes = null))
             if (!granted) Toast.makeText(context, "حُفظ الموعد دون تنبيه لأن إذن الإشعارات غير متاح.", Toast.LENGTH_LONG).show()
         }
-        pending = null
+        pending = false
         onDismiss()
     }
     AlertDialog(onDismissRequest = onDismiss, title = { Text(if (event == null) "موعد جديد" else "تعديل الموعد") },
-        text = { LazyColumn(verticalArrangement = Arrangement.spacedBy(12.dp), modifier = Modifier.heightIn(max = 460.dp)) {
-            item { OutlinedButton(onClick = { choosing = !choosing }, Modifier.fillMaxWidth()) {
-                Text(courses.firstOrNull { it.id == courseId }?.name ?: "اختر المادة")
-            } }
-            if (choosing) {
-                item { OutlinedTextField(query, { query = it }, label = { Text("بحث عن المادة") }, singleLine = true) }
-                items(courses.filter { CourseSearch.matches(it, query) }, key = { it.id }) { c ->
-                    TextButton(onClick = { courseId = c.id; choosing = false }) {
-                        Column { Text(c.name); Text("${c.code} • ${programs.firstOrNull { it.id == c.programId }?.name.orEmpty()}", style = MaterialTheme.typography.bodySmall) }
-                    }
-                }
-            } else {
-                item { Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    FilterChip(kind == "EXAM", { kind = "EXAM"; if (title == "تسليم وظيفة") title = "امتحان" }, label = { Text("امتحان") })
-                    FilterChip(kind == "ASSIGNMENT", { kind = "ASSIGNMENT"; if (title == "امتحان") title = "تسليم وظيفة" }, label = { Text("وظيفة") })
+        text = { Column {
+            error?.let { Text(it, color = MaterialTheme.colorScheme.error) }
+            LazyColumn(verticalArrangement = Arrangement.spacedBy(6.dp), modifier = Modifier.heightIn(max = 460.dp)) {
+                if (locked) item {
+                    val c = courses.firstOrNull { it.id == courseId }
+                    JourneyHeading(c?.name.orEmpty(), c?.code?.takeIf { it.isNotBlank() })
+                } else if (courseId != 0L) item { OutlinedButton(onClick = { choosing = !choosing }, Modifier.fillMaxWidth()) {
+                    Text(courses.firstOrNull { it.id == courseId }?.name ?: "اختر المادة")
                 } }
-                item { OutlinedTextField(title, { title = it }, Modifier.fillMaxWidth(), label = { Text("عنوان الموعد") }, singleLine = true) }
-                item { Text(journeyDate(startsAt), color = MaterialTheme.colorScheme.primary, fontWeight = FontWeight.Bold) }
-                item { Row {
-                    TextButton(onClick = {
-                        val c = Calendar.getInstance().apply { timeInMillis = startsAt }
-                        DatePickerDialog(context, { _, y, m, d ->
-                            startsAt = Calendar.getInstance().apply { timeInMillis = startsAt; set(Calendar.YEAR, y); set(Calendar.MONTH, m); set(Calendar.DAY_OF_MONTH, d) }.timeInMillis
-                        }, c.get(Calendar.YEAR), c.get(Calendar.MONTH), c.get(Calendar.DAY_OF_MONTH)).show()
-                    }) { Text("اختيار التاريخ") }
-                    TextButton(onClick = {
-                        val c = Calendar.getInstance().apply { timeInMillis = startsAt }
-                        TimePickerDialog(context, { _, h, m ->
-                            startsAt = Calendar.getInstance().apply { timeInMillis = startsAt; set(Calendar.HOUR_OF_DAY, h); set(Calendar.MINUTE, m); set(Calendar.SECOND, 0); set(Calendar.MILLISECOND, 0) }.timeInMillis
-                        }, c.get(Calendar.HOUR_OF_DAY), c.get(Calendar.MINUTE), true).show()
-                    }) { Text("اختيار الساعة") }
-                } }
-                item { OutlinedTextField(duration, { duration = it }, Modifier.fillMaxWidth(), label = { Text("المدة بالدقائق • 1 إلى 720") }, singleLine = true) }
-                item { OutlinedTextField(place, { place = it }, Modifier.fillMaxWidth(), label = { Text("المكان أو ملاحظة (اختياري)") }) }
-                item { Box {
-                    OutlinedButton(onClick = { reminderMenu = true }, Modifier.fillMaxWidth()) { Text(reminderLabel(minutes)) }
-                    DropdownMenu(reminderMenu, { reminderMenu = false }) {
-                        listOf(null, 0, 15, 30, 60, 1440, 2880, 10080).forEach { value ->
-                            DropdownMenuItem(text = { Text(reminderLabel(value)) }, onClick = { minutes = value; reminderMenu = false })
+                if (choosing) {
+                    item { OutlinedTextField(query, { query = it }, label = { Text("بحث عن المادة") }, singleLine = true) }
+                    items(courses.filter { CourseSearch.matches(it, query) }, key = { it.id }) { c ->
+                        TextButton(onClick = { courseId = c.id; choosing = false }) {
+                            Column { Text(c.name); Text("${c.code} • ${programs.firstOrNull { it.id == c.programId }?.name.orEmpty()}", style = MaterialTheme.typography.bodySmall) }
                         }
                     }
-                } }
-                item { Text("الموعد بتوقيت جهازك. التنبيه اختياري وقد يؤخره نظام الهاتف قليلًا لتوفير البطارية.", style = MaterialTheme.typography.bodySmall) }
-                if (error != null) item { Text(error.orEmpty(), color = MaterialTheme.colorScheme.error) }
+                } else {
+                    item { Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        FilterChip(kind == "EXAM", { kind = "EXAM"; if (title == "تسليم وظيفة") title = "امتحان" }, label = { Text("امتحان") })
+                        FilterChip(kind == "ASSIGNMENT", { kind = "ASSIGNMENT"; if (title == "امتحان") title = "تسليم وظيفة" }, label = { Text("تسليم وظيفة") })
+                    } }
+                    item {
+                        FilledTonalButton(modifier = Modifier.fillMaxWidth(), onClick = {
+                            val c = Calendar.getInstance().apply { timeInMillis = startsAt }
+                            DatePickerDialog(context, { _, y, m, d ->
+                                startsAt = Calendar.getInstance().apply { timeInMillis = startsAt; set(Calendar.YEAR, y); set(Calendar.MONTH, m); set(Calendar.DAY_OF_MONTH, d) }.timeInMillis
+                            }, c.get(Calendar.YEAR), c.get(Calendar.MONTH), c.get(Calendar.DAY_OF_MONTH)).show()
+                        }) {
+                            Icon(Icons.Rounded.Event, null)
+                            Spacer(Modifier.width(8.dp))
+                            Text("التاريخ: " + DateFormat.getDateInstance(DateFormat.MEDIUM, journeyLocale).format(Date(startsAt)))
+                        }
+                    }
+                    item {
+                        FilledTonalButton(modifier = Modifier.fillMaxWidth(), onClick = {
+                            val c = Calendar.getInstance().apply { timeInMillis = startsAt }
+                            TimePickerDialog(context, { _, h, m ->
+                                startsAt = Calendar.getInstance().apply { timeInMillis = startsAt; set(Calendar.HOUR_OF_DAY, h); set(Calendar.MINUTE, m); set(Calendar.SECOND, 0); set(Calendar.MILLISECOND, 0) }.timeInMillis
+                            }, c.get(Calendar.HOUR_OF_DAY), c.get(Calendar.MINUTE), true).show()
+                        }) {
+                            Icon(Icons.Rounded.Schedule, null)
+                            Spacer(Modifier.width(8.dp))
+                            Text("الساعة: " + DateFormat.getTimeInstance(DateFormat.SHORT, journeyLocale).format(Date(startsAt)))
+                        }
+                    }
+                    item {
+                        TextButton(onClick = { extras = !extras }) {
+                            Icon(if (extras) Icons.Rounded.ExpandLess else Icons.Rounded.ExpandMore, null)
+                            Text("التنبيه وتفاصيل الموعد")
+                        }
+                    }
+                    if (!extras) item {
+                        Text(reminderLabel(minutes) + (if (place.isNotBlank()) " • $place" else ""),
+                            style = MaterialTheme.typography.bodySmall, maxLines = 2)
+                    }
+                    if (extras) {
+                        item { Box {
+                            OutlinedButton(onClick = { reminderMenu = true }, Modifier.fillMaxWidth()) { Text(reminderLabel(minutes)) }
+                            DropdownMenu(reminderMenu, { reminderMenu = false }) {
+                                listOf(null, 0, 15, 30, 60, 1440, 2880, 10080).forEach { value ->
+                                    DropdownMenuItem(text = { Text(reminderLabel(value)) }, onClick = { minutes = value; reminderMenu = false })
+                                }
+                            }
+                        } }
+                        item { OutlinedTextField(title, { title = it }, Modifier.fillMaxWidth(), label = { Text("عنوان الموعد") }, singleLine = true) }
+                        item { OutlinedTextField(duration, { duration = it }, Modifier.fillMaxWidth(), label = { Text("المدة بالدقائق • 1 إلى 720") }, singleLine = true) }
+                        item { OutlinedTextField(place, { place = it }, Modifier.fillMaxWidth(), label = { Text("المكان أو ملاحظة (اختياري)") }) }
+                        item { Text("الموعد بتوقيت جهازك. التنبيه اختياري وقد يؤخره نظام الهاتف قليلًا لتوفير البطارية.", style = MaterialTheme.typography.bodySmall) }
+                    }
+                }
             }
         } },
         confirmButton = { TextButton(onClick = {
@@ -221,14 +260,14 @@ private fun EventEditor(event: AcademicEventEntity?, initialCourse: Long?, cours
                 title.length > 2000 || place.length > 2000 -> error = "النص أطول من الحد المسموح."
                 startsAt <= System.currentTimeMillis() -> error = "اختر موعدًا في المستقبل."
                 else -> {
-                    val value = AcademicEventEntity(event?.id ?: UUID.randomUUID().toString(), courseId, kind, title.trim(), place.trim(), startsAt, minutes, durationMinutes = duration.toInt())
+                    val value = toEvent()
                     if (minutes != null && !JourneyReminders.allowed(context)) {
-                        if (Build.VERSION.SDK_INT >= 33) { pending = value; permission.launch(Manifest.permission.POST_NOTIFICATIONS) }
+                        if (Build.VERSION.SDK_INT >= 33) { pending = true; permission.launch(Manifest.permission.POST_NOTIFICATIONS) }
                         else { vm.saveEvent(value.copy(reminderMinutes = null)); Toast.makeText(context, "الإشعارات معطلة في إعدادات الهاتف؛ حُفظ الموعد دون تنبيه.", Toast.LENGTH_LONG).show(); onDismiss() }
                     } else { vm.saveEvent(value); onDismiss() }
                 }
             }
-        }, enabled = pending == null) { Text("حفظ الموعد") } },
+        }, enabled = !pending && !choosing) { Text("حفظ الموعد") } },
         dismissButton = { TextButton(onClick = onDismiss) { Text("إلغاء") } })
 }
 

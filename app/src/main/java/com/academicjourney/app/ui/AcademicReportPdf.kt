@@ -31,7 +31,7 @@ object AcademicReportPdf {
             out.paragraph("${standing.title}  •  المعدل العام: ${grade(GradeCalculator.overallAverage(courses, program))}  •  ناجح: ${results.count { it.isPassed == true }}  •  راسب: ${results.count { it.isPassed == false }}  •  المقررات: ${courses.size}")
             out.paragraph(standing.details)
             if (MastersAverage.applies(program)) out.paragraph(MastersAverage.calculate(courses, program).explanation, small = true)
-            out.paragraph("حد النجاح: ${grade(program.passingGrade)} / 100. يُجبر أي كسر إلى العدد الصحيح الأعلى. النجاح دون علامة لا يدخل في المعدل.", small = true)
+            out.paragraph("${GradeExplanation.passingGrades(courses, program)}. يُجبر أي كسر إلى العدد الصحيح الأعلى. النجاح دون علامة لا يدخل في المعدل.", small = true)
             if (GradeCalculator.maximumAssistance(program) > 0) out.paragraph("تظهر درجات المساعدة بجانب النتيجة، وتُمنح وفق قواعد البرنامج عندما توصل الدرجة إلى حد النجاح.", small = true)
             out.paragraph("يمكن استيراد هذا PDF من «المزيد ← استيراد PDF أو JSON». يحتوي بيانات درجات هذا الفرع وملاحظاته فقط، ولا يغني عن النسخة الاحتياطية الشاملة للمواعيد والسجل والأرشيف.", small = true, tinted = true)
             out.section("المعدلات الفصلية والسنوية")
@@ -84,11 +84,15 @@ object AcademicReportPdf {
     }
 
     private fun grade(value: Double?): String = value?.let { String.format(Locale.US, "%.2f", it) } ?: "—"
-    private fun components(c: CourseEntity, p: ProgramEntity): String {
+    internal fun components(c: CourseEntity, p: ProgramEntity): String {
         if (c.passedWithoutGrade) return "ناجح دون علامة"
         val fields = when {
             ProjectGradePolicy.usesSingleProjectGrade(c, p) -> listOf("درجة المشروع" to ProjectGradePolicy.displayedGrade(c, p))
-            p.gradingScheme == GradeCalculator.SVU_WEIGHTED -> listOf("الوظيفة" to c.assignmentGrade, "الامتحان" to c.examGrade)
+            p.gradingScheme == GradeCalculator.SVU_WEIGHTED -> {
+                val w = GradeCalculator.courseRule(c, p)
+                listOf("الوظيفة (${GradeExplanation.number(w.assignment)}%)" to c.assignmentGrade,
+                    "الامتحان (${GradeExplanation.number(w.exam)}%)" to c.examGrade)
+            }
             p.gradingScheme == GradeCalculator.SINGLE_FINAL_GRADE -> if (c.directGrade == null && DiplomacyCurriculum.isProgramme(p.name))
                 listOf("العملي المحفوظ سابقًا" to c.practicalGrade, "النظري المحفوظ سابقًا" to c.theoryGrade) else listOf("الدرجة النهائية" to c.directGrade)
             p.gradingScheme == GradeCalculator.ANDALUS_SPLIT_PRACTICAL_THEORY -> listOf(
