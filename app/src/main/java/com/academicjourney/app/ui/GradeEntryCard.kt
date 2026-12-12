@@ -13,6 +13,7 @@ import androidx.compose.ui.unit.dp
 import com.academicjourney.app.data.CourseEntity
 import com.academicjourney.app.data.ProgramEntity
 import com.academicjourney.app.domain.GradeCalculator
+import com.academicjourney.app.domain.GradeExplanation
 import com.academicjourney.app.domain.PartialGradePreviewBuilder
 import com.academicjourney.app.domain.ProjectGradePolicy
 import java.util.Locale
@@ -159,7 +160,11 @@ fun GradeEntryCard(course: CourseEntity, program: ProgramEntity, actionLabel: St
 
     ElevatedCard(Modifier.fillMaxWidth()) {
         Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-            Text(if (singleField) "الدرجة من 100" else "يمكن حفظ كل درجة على حدة",
+            Text(when {
+                singleField -> "الدرجة من 100"
+                svu -> GradeExplanation.courseWeights(course, program) + " • يمكن حفظ كل درجة على حدة"
+                else -> "يمكن حفظ كل درجة على حدة"
+            },
                 style = MaterialTheme.typography.labelLarge)
             GradeInputField(
                 value = first,
@@ -359,7 +364,7 @@ fun GradeEntryCard(course: CourseEntity, program: ProgramEntity, actionLabel: St
                             project -> "درجة المشروع هي الدرجة النهائية للمقرر، وتُدخل مباشرةً من 0 إلى 100."
                             direct -> "درجة المقرر النهائية تُدخل مباشرةً في حقل واحد بين 0 و100."
                             andalus -> "المجموع العملي = أعمال الطالب + الامتحان العملي. النتيجة النهائية = المجموع العملي + النظري، وبين 0 و100."
-                            svu -> "${program.assignmentWeight.toInt()}% وظيفة + ${program.examWeight.toInt()}% امتحان. كل خانة بين 0 و100."
+                            svu -> GradeExplanation.courseWeights(course, program) + ". كل خانة بين 0 و100."
                             else -> "النتيجة النهائية = العملي + النظري، ويجب أن تكون بين 0 و100."
                         },
                         style = MaterialTheme.typography.bodySmall

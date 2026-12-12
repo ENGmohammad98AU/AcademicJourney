@@ -84,11 +84,15 @@ object AcademicReportPdf {
     }
 
     private fun grade(value: Double?): String = value?.let { String.format(Locale.US, "%.2f", it) } ?: "—"
-    private fun components(c: CourseEntity, p: ProgramEntity): String {
+    internal fun components(c: CourseEntity, p: ProgramEntity): String {
         if (c.passedWithoutGrade) return "ناجح دون علامة"
         val fields = when {
             ProjectGradePolicy.usesSingleProjectGrade(c, p) -> listOf("درجة المشروع" to ProjectGradePolicy.displayedGrade(c, p))
-            p.gradingScheme == GradeCalculator.SVU_WEIGHTED -> listOf("الوظيفة" to c.assignmentGrade, "الامتحان" to c.examGrade)
+            p.gradingScheme == GradeCalculator.SVU_WEIGHTED -> {
+                val w = GradeCalculator.svuWeights(c, p)
+                listOf("الوظيفة (${GradeExplanation.number(w.assignment)}%)" to c.assignmentGrade,
+                    "الامتحان (${GradeExplanation.number(w.exam)}%)" to c.examGrade)
+            }
             p.gradingScheme == GradeCalculator.SINGLE_FINAL_GRADE -> if (c.directGrade == null && DiplomacyCurriculum.isProgramme(p.name))
                 listOf("العملي المحفوظ سابقًا" to c.practicalGrade, "النظري المحفوظ سابقًا" to c.theoryGrade) else listOf("الدرجة النهائية" to c.directGrade)
             p.gradingScheme == GradeCalculator.ANDALUS_SPLIT_PRACTICAL_THEORY -> listOf(

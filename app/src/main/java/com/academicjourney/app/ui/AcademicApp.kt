@@ -1382,7 +1382,8 @@ private fun ProgramSummary(
                         Text(
                             when (program.gradingScheme) {
                                 GradeCalculator.SVU_WEIGHTED ->
-                                    "طريقة الحساب: ${program.assignmentWeight.toInt()}% وظيفة + ${program.examWeight.toInt()}% امتحان. كل كسر يُجبر إلى العدد الصحيح الأعلى."
+                                    com.academicjourney.app.domain.GradeExplanation.programWeights(courses, program) +
+                                        " كل كسر يُجبر إلى العدد الصحيح الأعلى."
                                 GradeCalculator.ANDALUS_SPLIT_PRACTICAL_THEORY ->
                                     "طريقة الحساب: أعمال الطالب + الامتحان العملي + النظري، والمجموع النهائي بين 0 و100، وكل كسر يُجبر للأعلى."
                                 GradeCalculator.SINGLE_FINAL_GRADE ->
